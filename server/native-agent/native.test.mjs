@@ -8,9 +8,9 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import {once} from 'node:events';
 import { createRequire } from 'node:module';
-import { patchAgentHost } from './patch.mjs';
+import { patchAgentHost, patchLocalRuntime } from './patch.mjs';
 import { BundlePatch } from './bundle-patch.mjs';
-import { install, check, verify } from './install.mjs';
+import { install, check, verify, recheck } from './install.mjs';
 import { install as installBundled, check as checkBundled, verify as verifyBundled } from './install.bundle.mjs';
 import { catalogEntry } from './catalog.mjs';
 import { workbench, topologyWorkbench } from './workbench.fixture.mjs';
@@ -46,12 +46,25 @@ function registerControl(sandbox) {
   vm.runInNewContext(patch.apply(), sandbox);
 }
 const inlineHost = host.replace('const modules={73', `const modules={${hostControl},${searchModule},73`);
+const groupedFactories = '12(e,t,r){r.d(t,{LocalAgentClient:()=>FixtureClient,buildBottlerocketPickerModels:()=>picker,fetchLocalProviderModels:()=>refresh});}';
+const splitFactories = '81(e,t,r){r.d(t,{LocalAgentClient:()=>FixtureClient});},63:(m,exports,load)=>{load.d(exports,{"buildBottlerocketPickerModels":()=>picker});},25:function(e,t,r){r.d(t,{fetchLocalProviderModels:()=>refresh});}';
 const runtime = `(()=>{class Model{constructor(p){Object.assign(this,p)}static fromBinary(p){return p}toBinary(){return new Uint8Array([1])}}${localControl};
 function taskModels(o){const provider=o.localProvider;return {parentRequestedModelName:o.modelId,subagentModels:[],requireServerSideSubagent:false,getTaskToolConfig:id=>({id,provider})}}
 function providerSearch(config){return async(ctx,args)=>({answer:await request({path:"/responses",input:args.searchTerm}),documents:[]})}
 function tools(options){return {webSearch:providerSearch({modelId:options.modelId})}}
-const modules={12(e,t,r){r.d(t,{LocalAgentClient:()=>Client,buildBottlerocketPickerModels:()=>null,fetchLocalProviderModels:()=>null});}};
-function __webpack_require__(id){return id===12?{LocalAgentClient:Client,buildBottlerocketPickerModels:models=>models.map(m=>new Model(m)),fetchLocalProviderModels:async endpoint=>({allModelIds:(await (await endpoint.fetchImpl()).json()).data.map(m=>m.id)})}:{Type:Model}}
+const picker=models=>models.map(m=>new Model(m));
+const refresh=async endpoint=>({allModelIds:(await (await endpoint.fetchImpl(endpoint.baseUrl+'/models')).json()).data.map(m=>m.id)});
+class FixtureClient extends Client {
+  async run(turn) {
+    super.run(turn);
+    const endpoint=this.options.localProvider.endpoints[0];
+    const result=await fetch(endpoint.baseUrl+'/chat/completions',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({model:turn.modelDetails.modelId})});
+    return (await result.json()).choices[0].message.content;
+  }
+}
+const modules={${groupedFactories},34(e,t,r){r.d(t,{Type:()=>Model});},97(e,t,r){const unrelated={fetchLocalProviderModels:()=>null};{const r={d(){}};r.d(t,{LocalAgentClient:()=>null});}}};
+function __webpack_require__(id){const out={};modules[id]({},out,__webpack_require__);return out}
+__webpack_require__.d=(out,entries)=>{for(const [key,get] of Object.entries(entries))Object.defineProperty(out,key,{get})};
 const __webpack_exports__={};(()=>{const p=__webpack_require__(34);function decode(input){return p.Type.fromBinary(input.defaultModel)}})();
 const __webpack_export_target__=exports;Object.assign(__webpack_export_target__,__webpack_exports__);})();`;
 function temp(t) {
@@ -319,9 +332,11 @@ for (const [name, installer, preflight, verifyInstalled] of [['source', install,
     commit: 'test',
     checksums: {'vs/workbench/workbench.desktop.main.js':'original-checksum'}
   }));
+  const dependency = path.join(app, 'extensions/cursor-agent-host/dist/11.js');
+  fs.writeFileSync(dependency,'// unmodified route dependency');
   const originalProduct = fs.readFileSync(path.join(app, 'product.json'), 'utf8');
   const checked = await preflight(app, data);
-  assert.equal(checked.files.length, 5);
+  assert.equal(checked.files.length, 6);
   assert.equal(fs.existsSync(data), false, 'preflight must not write a backup or installation');
   for(const [i,file] of files.entries()) assert.equal(fs.readFileSync(path.join(app,file),'utf8'),[host,runtime,workbench,controlChunk][i]);
   const enable = (revision = 'test-revision') => installer(app, data, false, revision);
@@ -329,6 +344,16 @@ for (const [name, installer, preflight, verifyInstalled] of [['source', install,
   assert.equal(first.changed, true);
   assert.equal(first.cached, false);
   assert.deepEqual(verifyInstalled(app, data), checked);
+  assert.notDeepEqual(first.activeCheck.files, checked.files);
+  const unrelated = path.join(app, 'extensions/cursor-agent-host/dist/765.js');
+  fs.writeFileSync(unrelated, '// another feature');
+  assert.deepEqual(await recheck(app, data), first.activeCheck);
+  fs.writeFileSync(unrelated, controlChunk);
+  await assert.rejects(recheck(app, data), /control bundle/);
+  fs.unlinkSync(unrelated);
+  fs.writeFileSync(dependency, '// changed dependency');
+  await assert.rejects(recheck(app, data), /dependency changed/);
+  fs.writeFileSync(dependency, '// unmodified route dependency');
   assert.match(fs.readFileSync(path.join(app, files[3]),'utf8'),/__byokControl/);
   const context = {fn:()=>Symbol('aiService')};
   vm.runInNewContext(fs.readFileSync(path.join(app, files[2]), 'utf8'), context);
@@ -399,9 +424,17 @@ for (const [name, installer, preflight, verifyInstalled] of [['source', install,
 const missingDefault = workbench.replace('async createComposerImpl(', 'async newComposerImpl(');
 const missingHostSearch = controlChunk.replace('.runWebSearch(', '.newSearch(');
 const missingRuntimeSearch = runtime.replace('webSearch:providerSearch', 'newSearch:providerSearch');
+test('missing and ambiguous native factory exports fail preflight', () => {
+  const missing = splitFactories.replace('fetchLocalProviderModels:', 'otherExport:');
+  const duplicate = splitFactories + ',27(e,t,r){r.d(t,{fetchLocalProviderModels:()=>refresh});}';
+  for (const exports of [missing, duplicate]) {
+    assert.throws(() => patchLocalRuntime(runtime.replace(groupedFactories, exports), 'bridge', 'search'), /fetchLocalProviderModels/);
+  }
+});
 for (const [name, installer, preflight, verifyInstalled] of [['source', install, check, verify], ['bundle', installBundled, checkBundled, verifyBundled]]) {
   for (const [scenario, hostSource, chunkSource, runtimeSource, workbenchSource, defaultModel, webSearch] of [
     ['chunked', host, controlChunk, runtime, workbench, true, true],
+    ['separate native factory modules', host, controlChunk, runtime.replace(groupedFactories, splitFactories), workbench, true, true],
     ['inline', inlineHost, null, runtime, workbench, true, true],
     ['missing default model hook', host, controlChunk, runtime, missingDefault, false, true],
     ['missing Host search export', host, missingHostSearch, runtime, workbench, true, false],
@@ -416,7 +449,7 @@ for (const [name, installer, preflight, verifyInstalled] of [['source', install,
         ['extensions/cursor-local-agent-runtime/dist/main.js', runtimeSource],
         ['out/vs/workbench/workbench.desktop.main.js', workbenchSource],
         ['product.json', '{}'],
-        ...(chunkSource ? [['extensions/cursor-agent-host/dist/900.js', chunkSource]] : []),
+        ...(chunkSource ? [['extensions/cursor-agent-host/dist/900.js', chunkSource], ['extensions/cursor-agent-host/dist/11.js', '// peer']] : []),
       ]);
       for (const [file, source] of files) {
         fs.mkdirSync(path.dirname(path.join(app, file)), {recursive:true});
@@ -425,24 +458,27 @@ for (const [name, installer, preflight, verifyInstalled] of [['source', install,
       fs.mkdirSync(data, {recursive:true});
       fs.copyFileSync(new URL('./route.cjs', import.meta.url), path.join(data, 'route.cjs'));
       let requests = 0, invocations = 0;
-      const server = http.createServer((req, res) => {
+      const server = http.createServer(async (req, res) => {
         requests++;
-        assert.equal(req.url, '/models/byok%3Afixture');
         res.writeHead(200, {'content-type':'application/json'});
-        res.end(JSON.stringify({modelId:'fixture-model'}));
+        if (req.method === 'GET' && req.url === '/models/byok%3Afixture') return res.end(JSON.stringify({modelId:'fixture-model'}));
+        if (req.method === 'GET' && req.url === '/models/byok%3Afixture/v1/models') return res.end(JSON.stringify({data:[{id:'fixture-model'}]}));
+        assert.equal(req.method, 'POST');
+        assert.equal(req.url, '/models/byok%3Afixture/v1/chat/completions');
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        assert.equal(JSON.parse(body).model, 'fixture-model');
+        invocations++;
+        res.end(JSON.stringify({choices:[{message:{content:'local reply'}}]}));
       });
       server.listen(0, '127.0.0.1');
       await once(server, 'listening');
       t.after(() => { server.closeAllConnections(); server.close(); });
       const connection = enabled => fs.writeFileSync(path.join(data, 'connection.json'), JSON.stringify({enabled, baseUrl:`http://127.0.0.1:${server.address().port}`, apiKey:'fixture'}));
-      const library = {
-        __byokRefreshModels:async()=>({allModelIds:['fixture-model']}),
-        __byokLocalAgentClient:()=>class {run(turn){invocations++;return turn.modelDetails.modelId;}},
-      };
       const diskRequire = createRequire(path.join(app, 'extensions/cursor-agent-host/dist/main.js'));
       const sandbox = {loadedChunks:[], log(){}, require:id=>id==='vscode'
         ? {cursor:{getPrivacyModeEnum:()=>2}}
-        : id==='../../cursor-local-agent-runtime/dist/main.js' ? library : diskRequire(id)};
+        : diskRequire(id)};
       // Loading a restored chunk really caches the original module for this Host's lifetime.
       Object.defineProperty(sandbox, 'controlModules', {get:()=>diskRequire('./900.js').modules});
       const turn = () => {
@@ -482,14 +518,14 @@ for (const [name, installer, preflight, verifyInstalled] of [['source', install,
       assert.equal(reenabled.cached, true);
       assert.deepEqual(reenabled.capabilities, checked.capabilities);
       connection(true);
-      assert.equal(await router.run(turn()), 'fixture-model');
+      assert.equal(await router.run(turn()), 'local reply');
       assert.equal(invocations, 1);
-      assert.equal(requests, 1);
+      assert.equal(requests, 3);
       assert.deepEqual(sandbox.loadedChunks, chunkSource ? [11,900] : []);
       connection(false);
       installer(app, data, true);
       await assert.rejects(router.run(turn()), /Cursor BYOK 接管未开启/);
-      assert.equal(requests, 1, 'a warm Host also stops before model lookup when disabled');
+      assert.equal(requests, 3, 'a warm Host also stops before model lookup when disabled');
       assert.deepEqual(sandbox.loadedChunks, chunkSource ? [11,900] : []);
     });
   }

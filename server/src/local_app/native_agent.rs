@@ -27,8 +27,75 @@ pub struct NativeCapabilities {
     pub web_search: bool,
 }
 struct InstalledNative {
-    fingerprint: Fingerprint,
+    check: ActiveFiles,
+    observation: Option<(Fingerprint, bool)>,
+    catalog: Option<CachedCatalog>,
+}
+// The product file is covered by its applied digest. A local installation does
+// not need the release metadata required for a signed update candidate.
+#[derive(Clone, PartialEq, Eq, serde::Deserialize)]
+struct ActiveFiles {
+    files: Vec<CheckedFile>,
     capabilities: NativeCapabilities,
+}
+impl InstalledNative {
+    async fn matches<F: std::future::Future<Output = Result<ActiveFiles>>>(
+        &mut self,
+        fingerprint: impl Fn() -> Result<Fingerprint>,
+        recheck: impl FnOnce(&'static str) -> F,
+    ) -> bool {
+        let Ok(before) = fingerprint() else {
+            self.observation = None;
+            return false;
+        };
+        let mut check_layout = true;
+        if let Some((previous, valid)) = &self.observation {
+            if previous == &before {
+                return *valid;
+            }
+            if *valid {
+                let outside_manifest = |entry: &&(PathBuf, SystemTime, u64)| {
+                    !self
+                        .check
+                        .files
+                        .iter()
+                        .any(|file| Path::new(&file.file) == entry.0)
+                };
+                check_layout = !previous
+                    .iter()
+                    .filter(outside_manifest)
+                    .eq(before.iter().filter(outside_manifest));
+            }
+        }
+        let mode = if check_layout {
+            "recheck"
+        } else {
+            "verify-active"
+        };
+        let valid = match recheck(mode).await {
+            Ok(found) => found == self.check,
+            Err(Error::Protocol(reason)) => {
+                tracing::warn!(%reason, "changed Cursor runtime is incompatible");
+                false
+            }
+            Err(error) => {
+                tracing::warn!(%error, "Cursor runtime revalidation could not complete");
+                self.observation = None;
+                self.catalog = None;
+                return false;
+            }
+        };
+        if !valid || check_layout {
+            self.catalog = None;
+        }
+        // An updater can replace files while the read-only preflight is running.
+        if fingerprint().ok().as_ref() != Some(&before) {
+            self.observation = None;
+            return false;
+        }
+        self.observation = Some((before, valid));
+        valid
+    }
 }
 #[derive(Clone, Default)]
 pub(crate) struct NativeCatalog {
@@ -73,7 +140,6 @@ pub(crate) struct CheckedFile {
 }
 struct CachedCatalog {
     input: String,
-    fingerprint: Fingerprint,
     models: NativeCatalog,
 }
 
@@ -86,7 +152,6 @@ struct Inner {
     directory: PathBuf,
     key: String,
     installed: Mutex<Option<InstalledNative>>,
-    catalog: Mutex<Option<CachedCatalog>>,
 }
 impl NativeAgent {
     pub(crate) fn app_path(&self) -> &Path {
@@ -106,13 +171,11 @@ impl NativeAgent {
                 directory,
                 key: uuid::Uuid::new_v4().to_string(),
                 installed: Mutex::new(None),
-                catalog: Mutex::new(None),
             }),
         }
     }
     pub(crate) async fn invalidate(&self) {
         *self.inner.installed.lock().await = None;
-        *self.inner.catalog.lock().await = None;
     }
     pub(crate) async fn deactivate(&self) -> Result<()> {
         self.invalidate().await;
@@ -182,7 +245,6 @@ impl NativeAgent {
                 directory: root.join("native"),
                 key: "native-test-key".into(),
                 installed: Mutex::new(None),
-                catalog: Mutex::new(None),
             }),
         }
     }
@@ -205,18 +267,17 @@ impl NativeAgent {
     pub(crate) async fn picker_models(&self, models: serde_json::Value) -> Result<NativeCatalog> {
         use base64::Engine;
         let input = serde_json::to_string(&models)?;
-        let installed = self.inner.installed.lock().await;
-        let fingerprint = self.fingerprint();
-        let mut cache = self.inner.catalog.lock().await;
-        if installed.is_none()
-            || fingerprint.as_ref().ok() != installed.as_ref().map(|i| &i.fingerprint)
-        {
-            *cache = None;
-            return Err(Error::Config("Cursor native takeover is not ready or installation files changed; reopen managed takeover".into()));
+        let mut guard = self.inner.installed.lock().await;
+        let installed = guard
+            .as_mut()
+            .ok_or_else(|| Error::Config("Cursor native takeover is not ready".into()))?;
+        if !self.check_current(installed).await {
+            return Err(Error::Config(
+                "Cursor native integration failed revalidation; reopen managed takeover".into(),
+            ));
         }
-        let fingerprint = fingerprint?;
-        if let Some(previous) = &*cache {
-            if previous.input == input && previous.fingerprint == fingerprint {
+        if let Some(previous) = &installed.catalog {
+            if previous.input == input {
                 return Ok(previous.models.clone());
             }
         }
@@ -236,9 +297,8 @@ impl NativeAgent {
             available: decode(encoded.available)?,
             usable: decode(encoded.usable)?,
         };
-        *cache = Some(CachedCatalog {
+        installed.catalog = Some(CachedCatalog {
             input,
-            fingerprint,
             models: models.clone(),
         });
         Ok(models)
@@ -269,27 +329,46 @@ impl NativeAgent {
     }
 
     pub(super) async fn current_capabilities(&self) -> Option<NativeCapabilities> {
-        let installed = self.inner.installed.lock().await;
-        let installed = installed.as_ref()?;
-        (self.fingerprint().ok()? == installed.fingerprint).then_some(installed.capabilities)
+        let mut guard = self.inner.installed.lock().await;
+        let installed = guard.as_mut()?;
+        if self.check_current(installed).await {
+            Some(installed.check.capabilities)
+        } else {
+            None
+        }
+    }
+
+    async fn check_current(&self, installed: &mut InstalledNative) -> bool {
+        installed
+            .matches(
+                || self.fingerprint(),
+                |mode| async move { Ok(serde_json::from_value(self.run(mode, None).await?)?) },
+            )
+            .await
     }
 
     pub async fn enable(&self, address: std::net::SocketAddr) -> Result<bool> {
         let mut installed = self.inner.installed.lock().await;
         self.write_connection(true, Some(address))?;
-        if installed
-            .as_ref()
-            .is_some_and(|old| self.fingerprint().is_ok_and(|new| old.fingerprint == new))
-        {
-            return Ok(false);
+        if let Some(previous) = installed.as_mut() {
+            if self.check_current(previous).await {
+                return Ok(false);
+            }
         }
         let result = async {
             let result = self.run("install", None).await?;
-            let capabilities = serde_json::from_value(result["capabilities"].clone())?;
+            let check: ActiveFiles = serde_json::from_value(result["activeCheck"].clone())?;
             let fingerprint = self.fingerprint()?;
+            let applied = serde_json::from_value(self.run("verify-active", None).await?)?;
+            if check != applied || fingerprint != self.fingerprint()? {
+                return Err(Error::Config(
+                    "Cursor changed during native installation; retry takeover".into(),
+                ));
+            }
             *installed = Some(InstalledNative {
-                fingerprint,
-                capabilities,
+                observation: Some((fingerprint, true)),
+                check,
+                catalog: None,
             });
             Ok(result["changed"].as_bool().unwrap_or(false))
         }
@@ -334,15 +413,31 @@ impl NativeAgent {
         input: Option<&[u8]>,
         app: &Path,
     ) -> Result<serde_json::Value> {
-        std::fs::create_dir_all(&self.inner.directory)?;
         let script = self.inner.directory.join("install.mjs");
-        write_asset(&script, INSTALLER)?;
-        write_asset(self.inner.directory.join("route.cjs"), BRIDGE)?;
-        write_asset(self.inner.directory.join("search.cjs"), SEARCH)?;
-        write_asset(
-            self.inner.directory.join("THIRD_PARTY_LICENSES.txt"),
-            NOTICES,
-        )?;
+        let assets = [
+            ("install.mjs", INSTALLER),
+            ("route.cjs", BRIDGE),
+            ("search.cjs", SEARCH),
+        ];
+        if matches!(mode, "recheck" | "verify-active") {
+            // A status query may verify the existing installation, but must never repair it.
+            for (name, expected) in assets {
+                if std::fs::read(self.inner.directory.join(name))? != expected.as_bytes() {
+                    return Err(Error::Config(format!(
+                        "Cursor BYOK integration file changed: {name}"
+                    )));
+                }
+            }
+        } else {
+            std::fs::create_dir_all(&self.inner.directory)?;
+            for (name, content) in assets {
+                write_asset(self.inner.directory.join(name), content)?;
+            }
+            write_asset(
+                self.inner.directory.join("THIRD_PARTY_LICENSES.txt"),
+                NOTICES,
+            )?;
+        }
         let executable = if cfg!(windows) {
             app.join("resources/helpers/node.exe")
         } else {
@@ -378,10 +473,17 @@ impl NativeAgent {
         .await
         .map_err(|_| Error::Config("Cursor native entry installation timed out".into()))??;
         if !output.status.success() {
-            return Err(Error::Config(format!(
+            let message = format!(
                 "Cursor native entry: {}",
                 String::from_utf8_lossy(&output.stderr)
-            )));
+            );
+            return Err(
+                if matches!(mode, "recheck" | "verify-active") && output.status.code() == Some(2) {
+                    Error::Protocol(message)
+                } else {
+                    Error::Config(message)
+                },
+            );
         }
         Ok(serde_json::from_slice(&output.stdout)?)
     }
@@ -446,7 +548,7 @@ mod lifecycle_tests {
     use parking_lot::RwLock;
 
     #[tokio::test]
-    async fn changing_a_host_chunk_invalidates_the_installed_runtime() {
+    async fn runtime_status_distinguishes_metadata_and_unrelated_files_from_required_changes() {
         let directory = tempfile::tempdir().unwrap();
         let native = NativeAgent::for_test(directory.path());
         for file in FILES {
@@ -459,25 +561,125 @@ mod lifecycle_tests {
             .app
             .join("extensions/cursor-agent-host/dist/900.js");
         std::fs::write(&chunk, "control").unwrap();
+        let peer = chunk.with_file_name("11.js");
+        let unrelated = chunk.with_file_name("12.js");
+        std::fs::write(&peer, "dependency").unwrap();
+        std::fs::write(&unrelated, "initial contents").unwrap();
         let capabilities = NativeCapabilities {
             default_model: false,
             web_search: true,
         };
-        *native.inner.installed.lock().await = Some(InstalledNative {
-            fingerprint: native.fingerprint().unwrap(),
+        let check = ActiveFiles {
             capabilities,
-        });
-        assert_eq!(native.current_capabilities().await, Some(capabilities));
-        assert!(native.is_current().await);
-        std::fs::write(&chunk, "updated control").unwrap();
-        assert!(!native.is_current().await);
-        assert_eq!(native.current_capabilities().await, None);
-        *native.inner.installed.lock().await = Some(InstalledNative {
-            fingerprint: native.fingerprint().unwrap(),
-            capabilities,
-        });
+            files: FILES
+                .into_iter()
+                .chain([
+                    "extensions/cursor-agent-host/dist/900.js",
+                    "extensions/cursor-agent-host/dist/11.js",
+                ])
+                .map(|file| CheckedFile {
+                    file: file.into(),
+                    sha256: hex::encode(Sha256::digest(
+                        std::fs::read(native.inner.app.join(file)).unwrap(),
+                    )),
+                })
+                .collect(),
+        };
+        let mut installed = InstalledNative {
+            check: check.clone(),
+            observation: Some((native.fingerprint().unwrap(), true)),
+            catalog: None,
+        };
+        let count = std::cell::Cell::new(0);
+        let last_mode = std::cell::Cell::new("");
+        let observe = async |installed: &mut InstalledNative| {
+            installed
+                .matches(
+                    || native.fingerprint(),
+                    |mode| {
+                        last_mode.set(mode);
+                        async {
+                            count.set(count.get() + 1);
+                            let mut found = check.clone();
+                            for file in &mut found.files {
+                                file.sha256 = hex::encode(Sha256::digest(std::fs::read(
+                                    native.inner.app.join(&file.file),
+                                )?));
+                            }
+                            Ok(found)
+                        }
+                    },
+                )
+                .await
+        };
+        assert!(observe(&mut installed).await);
+        assert_eq!(count.get(), 0);
+        std::fs::write(&unrelated, "maintenance changed another feature").unwrap();
+        assert!(
+            observe(&mut installed).await,
+            "an unrelated chunk cannot invalidate the active route"
+        );
+        assert_eq!(last_mode.get(), "recheck");
+        let touch = |path: &Path, seconds| {
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+                .unwrap();
+        };
+        touch(&chunk, 100);
+        assert!(
+            observe(&mut installed).await,
+            "unchanged control bytes must remain usable"
+        );
+        assert_eq!(last_mode.get(), "verify-active");
+        std::fs::write(&peer, "DEPENDENCY").unwrap();
+        touch(&peer, 200);
+        assert!(
+            !observe(&mut installed).await,
+            "a changed dependency cannot be accepted"
+        );
+        std::fs::write(&peer, "dependency").unwrap();
+        touch(&peer, 300);
+        assert!(observe(&mut installed).await);
+        std::fs::write(&chunk, "CONTROL").unwrap();
+        touch(&chunk, 400);
+        assert!(!observe(&mut installed).await);
+        let after_failure = count.get();
+        assert!(!observe(&mut installed).await);
+        assert_eq!(count.get(), after_failure);
+        std::fs::write(&chunk, "control").unwrap();
+        touch(&chunk, 500);
+        assert!(observe(&mut installed).await);
+        touch(&chunk, 600);
+        let in_flight = installed
+            .matches(
+                || native.fingerprint(),
+                |_| async {
+                    touch(&chunk, 700);
+                    Ok(check.clone())
+                },
+            )
+            .await;
+        assert!(
+            !in_flight,
+            "a changing installation cannot reuse an in-flight result"
+        );
+        assert!(
+            !installed
+                .matches(
+                    || native.fingerprint(),
+                    |_| async { Err(Error::Config("temporary helper failure".into())) }
+                )
+                .await
+        );
+        assert!(
+            observe(&mut installed).await,
+            "a transient failure must be retryable"
+        );
         std::fs::rename(&chunk, chunk.with_file_name("901.js")).unwrap();
-        assert!(!native.is_current().await);
+        assert!(!observe(&mut installed).await);
     }
 
     #[tokio::test]
@@ -501,7 +703,6 @@ mod lifecycle_tests {
                 directory: native_dir.clone(),
                 key: "test-key".into(),
                 installed: Mutex::new(None),
-                catalog: Mutex::new(None),
             }),
         };
         let harness = CursorHarness {
