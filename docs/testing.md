@@ -17,7 +17,7 @@
 | 重试记录详情和并发凭据刷新 | 既有 `plugin::worker::network::tests`、`plugin::registry::tests` | 复用详细/普通日志、并发刷新及取消后凭据落盘回归 |
 | 设置刷新、默认模型、上下文交互 | `apps/desktop/tests/ui/settings.spec.mjs` | 生产前端与真实 Rust 管理服务；实际点击、保存、重新加载后核对界面及持久化数据 |
 | 功能失败隔离 | `apps/desktop/tests/state.test.mjs` | 复用已有状态测试，页面测试只补交互接线与真实服务闭环 |
-| Cursor 版本管理 | `server/src/local_app/update/`、`apps/desktop/tests/ui/cursor-updates.spec.mjs` | 已验收组合筛选、恢复记录、隐藏窗口正常退出与拒绝退出；Windows 设置用例使用真实服务及隔离文件，安装进度界面模拟 OS 更新边界，不执行官方安装器 |
+| Cursor 版本管理 | `server/src/local_app/update/`、`apps/desktop/tests/ui/cursor-updates.spec.mjs` | 候选包检查、恢复记录、隐藏窗口正常退出与拒绝退出。Windows 设置用例使用真实服务及隔离文件，界面用例模拟更新状态并检查安装确认 |
 | 子任务、搜索、Steer、新对话入口 | `server/native-agent/*.test.mjs` | 接入模块与合成私有边界的契约；不等于真实 Cursor 执行器验收 |
 
 网关测试只设置隔离数据库中的接管状态，以测试鉴权和模型路由，不执行系统接管。页面测试只对初始目录 GET 注入 503；恢复后的读取、保存及持久化均使用真实服务。插件重试使用本地测试插件返回认证错误，不代表真实服务商授权测试。

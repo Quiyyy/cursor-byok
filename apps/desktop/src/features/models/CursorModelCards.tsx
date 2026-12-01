@@ -35,6 +35,7 @@ type CursorModelCardsProps = {
   onContextChange: (id: string, value: number | null) => Promise<boolean>;
   defaultModelId: string | null;
   defaultModelDisabled: boolean;
+  defaultModelManual?: boolean;
   savingDefaultModelId: string | null;
   onSetDefault: (id: string) => void;
   onDuplicate: (model: Model) => void;
@@ -324,18 +325,20 @@ function contextControl(props: Pick<CursorModelCardsProps, "modelSettings" | "sa
   return <InlineContextWindow value={settings.context_window_tokens} defaultTokens={settings.default_context_window_tokens} disabled={props.disabled || props.savingModelSettings.has(id)} onChange={(value) => props.onContextChange(id, value)} />;
 }
 
-function defaultControl(props: Pick<CursorModelCardsProps, "defaultModelId" | "defaultModelDisabled" | "savingDefaultModelId" | "onSetDefault" | "disabled">, id: string) {
+function defaultControl(props: Pick<CursorModelCardsProps, "defaultModelId" | "defaultModelDisabled" | "defaultModelManual" | "savingDefaultModelId" | "onSetDefault" | "disabled">, id: string) {
   const isDefault = props.defaultModelId === id;
   const savingThis = props.savingDefaultModelId === id || (isDefault && props.savingDefaultModelId === "");
+  const manual = Boolean(props.defaultModelManual);
   return <span className={styles.defaultModelControl}>
     {isDefault
-      ? <TooltipTrigger label={t("点击取消默认，恢复由 Cursor 管理")}>
+      ? <TooltipTrigger label={manual ? t("此版本无法自动应用默认模型，请在新对话中手动选择。点击取消默认。") : t("点击取消默认，恢复由 Cursor 管理")}>
         <button
           type="button"
           className={styles.defaultModelBadge}
+          data-manual={manual || undefined}
           disabled={props.disabled || props.defaultModelDisabled}
           onClick={() => props.onSetDefault("")}
-        >{savingThis ? t("保存中…") : t("默认模型")}</button>
+        >{savingThis ? t("保存中…") : manual ? t("默认 · 手动选模") : t("默认模型")}</button>
       </TooltipTrigger>
       : <Button variant="ghost" size="small" disabled={props.disabled || props.defaultModelDisabled} onClick={() => props.onSetDefault(id)}>{savingThis ? t("保存中…") : t("设为默认")}</Button>}
   </span>;

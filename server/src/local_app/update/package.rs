@@ -1,4 +1,5 @@
 //! Official release discovery, bounded downloads and read-only Inno extraction.
+use super::UnsupportedKind;
 use crate::{network, store::Store, Error, Result};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,12 @@ use tokio_util::sync::CancellationToken;
 const MAX_PACKAGE: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_EXTRACTED: u64 = 8 * 1024 * 1024 * 1024;
 
+#[derive(Clone, Debug)]
+pub(super) struct ProductIssue {
+    pub kind: UnsupportedKind,
+    pub message: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Product {
     pub version: String,
@@ -26,30 +33,90 @@ pub(super) struct Product {
     pub name: String,
 }
 impl Product {
-    pub fn read(app: &Path) -> Result<Self> {
-        let product: Self = serde_json::from_slice(&fs::read(app.join("product.json"))?)?;
-        semver::Version::parse(&product.version).map_err(|e| Error::Config(e.to_string()))?;
+    pub fn inspect(app: &Path) -> std::result::Result<Self, ProductIssue> {
+        let raw = fs::read(app.join("product.json")).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                ProductIssue {
+                    kind: UnsupportedKind::NotFound,
+                    message: "Cursor installation was not found".into(),
+                }
+            } else {
+                ProductIssue {
+                    kind: UnsupportedKind::Invalid,
+                    message: format!("Cannot read Cursor product metadata: {error}"),
+                }
+            }
+        })?;
+        let product: Self = serde_json::from_slice(&raw).map_err(|error| ProductIssue {
+            kind: UnsupportedKind::Invalid,
+            message: format!("Invalid Cursor product metadata: {error}"),
+        })?;
+        semver::Version::parse(&product.version).map_err(|error| ProductIssue {
+            kind: UnsupportedKind::Invalid,
+            message: format!("Invalid Cursor version: {error}"),
+        })?;
         if product.name != "Cursor" || product.target != "user" || product.quality != "stable" {
-            return Err(Error::Config(
-                "Cursor updates require the Windows x64 stable user installation".into(),
-            ));
+            return Err(ProductIssue {
+                kind: UnsupportedKind::Edition,
+                message: "Cursor updates require the Windows x64 stable user installation".into(),
+            });
         }
-        let mut executable = fs::File::open(app.join("../../Cursor.exe"))?;
+        let mut executable = fs::File::open(app.join("../../Cursor.exe")).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                ProductIssue {
+                    kind: UnsupportedKind::NotFound,
+                    message: "Cursor executable was not found".into(),
+                }
+            } else {
+                ProductIssue {
+                    kind: UnsupportedKind::Invalid,
+                    message: format!("Cannot read Cursor executable: {error}"),
+                }
+            }
+        })?;
         let mut header = [0_u8; 64];
-        executable.read_exact(&mut header)?;
+        executable
+            .read_exact(&mut header)
+            .map_err(|_| ProductIssue {
+                kind: UnsupportedKind::Invalid,
+                message: "invalid Cursor executable".into(),
+            })?;
         let offset = u32::from_le_bytes(header[60..64].try_into().unwrap());
         if &header[..2] != b"MZ" || offset > 16 * 1024 * 1024 {
-            return Err(Error::Config("invalid Cursor executable".into()));
+            return Err(ProductIssue {
+                kind: UnsupportedKind::Invalid,
+                message: "invalid Cursor executable".into(),
+            });
         }
-        executable.seek(SeekFrom::Start(offset.into()))?;
+        executable
+            .seek(SeekFrom::Start(offset.into()))
+            .map_err(|_| ProductIssue {
+                kind: UnsupportedKind::Invalid,
+                message: "invalid Cursor executable".into(),
+            })?;
         let mut machine = [0_u8; 6];
-        executable.read_exact(&mut machine)?;
-        if &machine[..4] != b"PE\0\0" || u16::from_le_bytes([machine[4], machine[5]]) != 0x8664 {
-            return Err(Error::Config(
-                "Cursor update management requires an x64 installation".into(),
-            ));
+        executable
+            .read_exact(&mut machine)
+            .map_err(|_| ProductIssue {
+                kind: UnsupportedKind::Invalid,
+                message: "invalid Cursor executable".into(),
+            })?;
+        if &machine[..4] != b"PE\0\0" {
+            return Err(ProductIssue {
+                kind: UnsupportedKind::Invalid,
+                message: "invalid Cursor executable".into(),
+            });
+        }
+        if u16::from_le_bytes([machine[4], machine[5]]) != 0x8664 {
+            return Err(ProductIssue {
+                kind: UnsupportedKind::Architecture,
+                message: "Cursor update management requires an x64 installation".into(),
+            });
         }
         Ok(product)
+    }
+    pub fn read(app: &Path) -> Result<Self> {
+        Self::inspect(app).map_err(|issue| Error::Config(issue.message))
     }
 }
 
@@ -88,7 +155,7 @@ pub(super) fn official_package_url(value: &str) -> bool {
 }
 
 pub(super) async fn latest(store: &Store, current: &Product) -> Result<Option<Release>> {
-    // BYOK's verified catalog owns rollout; the official API still requires a cohort value.
+    // Use a stable, non-identifying cohort for the official update service.
     let cohort = uuid::Uuid::nil();
     let url = format!(
         "https://api2.cursor.sh/updates/api/update/win32-x64-user/cursor/{}/{cohort}/stable",
@@ -232,11 +299,11 @@ fn reserved_windows_name(part: &str) -> bool {
 
 pub(super) fn extract(
     installer: &Path,
-    output: &Path,
+    stage: &tempfile::TempDir,
     cancel: &CancellationToken,
 ) -> Result<PathBuf> {
-    // Always use a fresh directory. The parser never executes Pascal or registry actions.
-    fs::create_dir(output)?;
+    // The caller owns this fresh staging directory and drops it on failure or cancellation.
+    let output = stage.path();
     let mut archive = inno::Inno::open(installer)
         .map_err(|e| Error::Config(format!("read Cursor installer: {e}")))?;
     let mut destinations = BTreeMap::new();
@@ -335,12 +402,8 @@ mod tests {
         super::super::windows::verify(dir.path(), &path)
             .await
             .unwrap();
-        let app = extract(
-            &path,
-            &dir.path().join("candidate"),
-            &CancellationToken::new(),
-        )
-        .unwrap();
+        let stage = tempfile::tempdir_in(dir.path()).unwrap();
+        let app = extract(&path, &stage, &CancellationToken::new()).unwrap();
         let product = Product::read(&app).unwrap();
         assert_eq!(product.name, "Cursor");
         assert!(app

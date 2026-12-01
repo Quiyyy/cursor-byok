@@ -3,6 +3,10 @@ import tm from '../../apps/desktop/node_modules/@babel/traverse/lib/index.js';
 
 const traverse = tm.default ?? tm;
 
+// Optional locator mismatches may leave their feature unavailable. Installation,
+// backup, and core adapter failures still propagate.
+export class UnsupportedOptionalBoundary extends Error {}
+
 // All locators see the original offsets and share Babel's lexical scopes.
 export class BundlePatch {
   constructor(source) {

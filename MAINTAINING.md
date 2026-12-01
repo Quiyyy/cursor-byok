@@ -60,11 +60,11 @@ cargo test --package cursor-server --lib plugin:: -- --include-ignored
 
 CI 包含前端类型与生产构建检查、Linux Rust 检查和测试、Windows/macOS 桌面 Rust 检查，以及插件凭据生命周期测试。原生网关、取消、重试及管理页面的自动化覆盖与运行方式见[自动化验收](./docs/testing.md)。
 
-## 维护 Cursor 已验收组合
+## 检查 Cursor 更新兼容性
 
-Windows 更新管理的组合目录位于 `server/src/local_app/update/verified.rs`，新组合放在前面；平台范围、构建 commit 和内置 Harness 必须与实际验收环境一致。保留仍受支持的旧组合。新增版本前，在隔离安装和用户目录中完成模型运行、原生工具、Stop、Steer、关闭后首次调用与同进程重新开启回归，并在[维护状态](./docs/MAINTENANCE_STATUS.md)记录范围与证据。单独通过原生结构预检不能作为加入目录的依据。
+Windows 更新管理通过官方更新接口发现候选包。检查流程在本机验证安装包签名和产品信息，解包后使用生产接管代码预检原生入口和工厂。候选状态绑定实际检查的安装包与构建。官方更新接口的安装包标识可能不同于 `product.json` 的 commit，产品构建取自解包文件。
 
-官方更新接口提供的安装包标识可能不同于 `product.json` 的 commit；以解包后的产品构建为准，不从下载 URL 推导产品 commit。应用先筛选已验收版本，再校验官方签名、实际构建及生产补丁结构。尚未验收的官方新版本不下载、不自动升级，也不以结构匹配替代验收。
+需要判断模型、原生工具、Stop 或 Steer 的实际行为时，使用隔离安装和用户目录运行对应场景，并在[维护状态](./docs/MAINTENANCE_STATUS.md)中记录编辑器构建、实际 Harness 和验收范围。
 
 更新管理回归：
 

@@ -18,6 +18,7 @@ import { useMessage } from "../../shared/ui/message";
 import { TextTabs } from "../../shared/ui/TextTabs";
 import { PageActions } from "../../shell/PageActions";
 import { usePluginsStore } from "../plugins/state";
+import { cursorStore, useCursorStore } from "../cursor/state";
 import { modelsStore, useModelsStore } from "./state";
 
 const GROUPING_STORAGE_KEY = "cursor-byok.models.grouping";
@@ -34,7 +35,9 @@ function readInitialGrouping(): CursorModelGrouping {
 
 export function CursorSettingsPage() {
   const { models, busy, saving: cursorBusy, error: modelsError, modelSettings, savingModelSettings, cursorModelSettings, savingCursorDefaultModel } = useModelsStore();
-  const {plugins} = usePluginsStore();
+  const { plugins } = usePluginsStore();
+  const { cursorHarness } = useCursorStore();
+  const defaultModelManual = cursorHarness?.capabilities?.defaultModel === false;
   const navigate = useNavigate();
   const message = useMessage();
   const [draft, setDraft] = useState<CursorModelDraft | null>(null);
@@ -347,10 +350,15 @@ export function CursorSettingsPage() {
     savingModelSettings={savingModelSettings}
     defaultModelId={cursorModelSettings?.model_id || null}
     defaultModelDisabled={busy || !cursorModelSettings || savingCursorDefaultModel !== null}
+    defaultModelManual={defaultModelManual}
     savingDefaultModelId={savingCursorDefaultModel}
     onSetDefault={async (id) => {
       if (await modelsStore.setCursorDefaultModel(id)) {
-        message(id ? t("默认模型已更新，新建 Cursor 对话时生效") : t("已取消默认模型，恢复由 Cursor 管理"));
+        const harness = cursorStore.getSnapshot().cursorHarness;
+        if (!id) message(t("已取消默认模型，恢复由 Cursor 管理"));
+        else if (harness?.capabilities?.defaultModel === false) {
+          message(t("已保存默认模型。此版本需要在新对话中手动选择模型。"));
+        } else message(t("默认模型已更新，新建 Cursor 对话时生效"));
       } else {
         message(modelsStore.getSnapshot().error || t("保存失败"));
       }

@@ -74,6 +74,11 @@ export interface ModelConnectivityResult {
 
 export type CaState = "missing" | "untrusted" | "ready" | "invalid";
 export type IntegrationState = "disabled" | "enabled" | "degraded";
+export interface CursorCapabilities {
+  defaultModel: boolean;
+  webSearch: boolean;
+}
+
 export interface CursorHarnessStatus {
   platform: string;
   ca: CaState;
@@ -84,24 +89,31 @@ export interface CursorHarnessStatus {
   proxy_url: string | null;
   ca_install_command: string | null;
   compatibility_error?: string | null;
+  capabilities?: CursorCapabilities | null;
 }
 
-export type CursorUpdatePhase = "idle" | "unverified" | "checking" | "downloading" | "verifying" | "extracting" | "validating" | "ready" | "closing" | "installing" | "patching" | "starting" | "complete" | "failed";
+export type CursorUpdatePhase = "idle" | "up_to_date" | "checking" | "downloading" | "verifying" | "extracting" | "validating" | "ready" | "closing" | "installing" | "patching" | "starting" | "complete" | "failed";
+export type CursorUpdateUnsupportedKind = "platform" | "not_found" | "edition" | "architecture" | "invalid";
+export interface CursorUpdateCandidate {
+  id: string;
+  version: string;
+  commit: string;
+  capabilities?: CursorCapabilities | null;
+}
+
 export interface CursorUpdateStatus {
   supported: boolean;
+  unsupported_kind?: CursorUpdateUnsupportedKind | null;
   unsupported_reason: string | null;
   enabled: boolean;
   current_version: string | null;
   current_commit: string | null;
-  verified_release: { version: string; commit: string; harness: "builtin" } | null;
-  current_verified: boolean;
-  unverified_version: string | null;
   phase: CursorUpdatePhase;
   busy: boolean;
   can_cancel: boolean;
   downloaded_bytes: number;
   total_bytes: number | null;
-  candidate: { id: string; version: string; commit: string } | null;
+  candidate: CursorUpdateCandidate | null;
   error: string | null;
   recovery_required: boolean;
 }

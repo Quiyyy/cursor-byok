@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
-import { api, type CaState, type IntegrationState } from "../../shared/api";
+import { api, type CaState, type CursorHarnessStatus, type IntegrationState } from "../../shared/api";
+import { capabilityNotices } from "./capabilities";
 import { cursorStore, useCursorStore } from "./state";
 import { Button } from "../../shared/ui/Button";
 import { ConfirmDialog } from "../../shared/ui/ConfirmDialog";
@@ -26,6 +27,10 @@ function integrationStatusLabel(integration: IntegrationState, settingsApplied: 
   return t("未启用");
 }
 
+function activeCapabilityNotices(status: CursorHarnessStatus | null) {
+  return status?.integration === "enabled" ? capabilityNotices(status.capabilities) : [];
+}
+
 /** Cursor integration is global and remains available independently of the active page. */
 export function CursorTakeover() {
   const { cursorHarness: status, operation, busy: refreshing, error } = useCursorStore();
@@ -38,13 +43,18 @@ export function CursorTakeover() {
   // A partially active proxy must still be switchable off.
   const checked = Boolean(status && (status.integration !== "disabled" || status.settings_applied));
   const degraded = Boolean(status?.compatibility_error) || checked && (status?.integration !== "enabled" || status.ca !== "ready");
+  const notices = activeCapabilityNotices(status);
+  const limited = !degraded && notices.length > 0;
+  const manualModelSelection = status?.integration === "enabled" && status.capabilities?.defaultModel === false;
   const enabledHint = t("接管已就绪。如果当前窗口看不到 BYOK 模型，请保存工作后重启 Cursor。");
+  const enabledDescription = notices.length ? `${enabledHint} ${notices.join(" ")}` : enabledHint;
   const progress = operation === "enable" ? t("正在开启接管…")
     : operation === "disable" ? t("正在关闭接管…")
     : operation === "ca" ? t("正在准备证书…")
     : refreshing || (!status && !error) ? t("正在检查接入") : null;
-  const description = progress ?? (degraded ? t("Cursor 接入需检查") : checked ? enabledHint
+  const description = progress ?? (degraded ? t("Cursor 接入需检查") : checked ? enabledDescription
     : status?.ca !== "ready" ? t("准备 Cursor 接入") : t("Cursor 未接管"));
+  const inspectLabel = degraded ? t("查看接入诊断") : t("查看接入说明");
 
   useEffect(() => {
     if (caCommand) void api.copyCursorText(caCommand).catch((cause) => message(errorText(cause)));
@@ -59,7 +69,8 @@ export function CursorTakeover() {
     const updated = await cursorStore.setCursorEnabled(enabled);
     if (!updated) reportStoreError();
     else if (enabled && cursorStore.getSnapshot().cursorHarness?.integration === "enabled") {
-      message(enabledHint, { duration: 6000 });
+      const limitations = activeCapabilityNotices(cursorStore.getSnapshot().cursorHarness);
+      message(limitations.length ? `${enabledHint} ${limitations.join(" ")}` : enabledHint, { duration: limitations.length ? 8000 : 6000 });
     }
     return updated;
   };
@@ -90,14 +101,14 @@ export function CursorTakeover() {
       message(snapshot.error, { duration: 5000 });
       return;
     }
-    if (snapshot.cursorHarness?.ca === "ready" && snapshot.cursorHarness.integration !== "degraded") {
+    if (snapshot.cursorHarness?.ca === "ready" && snapshot.cursorHarness.integration !== "degraded" && !activeCapabilityNotices(snapshot.cursorHarness).length) {
       setSetupOpen(false);
     }
   };
   const reapplyTakeover = async () => {
     if (!(await applyTakeover(true))) return;
     const next = cursorStore.getSnapshot().cursorHarness;
-    if (next?.ca === "ready" && next.integration === "enabled") setSetupOpen(false);
+    if (next?.ca === "ready" && next.integration === "enabled" && !activeCapabilityNotices(next).length) setSetupOpen(false);
   };
   const openCaTerminal = () => {
     if (caCommand) void api.openCursorCaInstallTerminal(caCommand).catch((cause) => message(errorText(cause)));
@@ -108,12 +119,15 @@ export function CursorTakeover() {
   return <>
     <div className={styles.control} data-degraded={degraded || undefined}>
       <div className={styles.labelGroup}>
-        <label htmlFor={switchId} aria-live="polite">{progress ?? "Cursor"}</label>
-        {degraded && <TooltipTrigger label={t("查看接入诊断")}>
+        <label htmlFor={switchId} aria-live="polite" className={styles.label}>
+          <span>{progress ?? "Cursor"}</span>
+          {!progress && manualModelSelection && <small>{t("手动选模")}</small>}
+        </label>
+        {(degraded || limited) && <TooltipTrigger label={inspectLabel}>
           <button
             type="button"
             className={styles.inspectButton}
-            aria-label={t("查看接入诊断")}
+            aria-label={inspectLabel}
             disabled={busy}
             onClick={() => setSetupOpen(true)}
           >
@@ -130,14 +144,15 @@ export function CursorTakeover() {
     <Modal
       compact
       open={setupOpen}
-      title={degraded ? t("检查 Cursor 接入") : t("准备 Cursor 接入")}
+      title={degraded ? t("检查 Cursor 接入") : limited ? t("Cursor 接入说明") : t("准备 Cursor 接入")}
       banner={error || status?.compatibility_error ? <span className={styles.error} role="alert">{error || status?.compatibility_error}</span> : undefined}
       onClose={() => setSetupOpen(false)}
       closeLabel={t("关闭")}
       busy={busy}
     >
       <div className={styles.setup}>
-        <p className={styles.setupHint}>{t("模型配置和测试可独立完成。仅在接管 Cursor 时需要安装并信任本地证书。")}</p>
+        {notices.length ? notices.map(notice => <p key={notice} className={styles.setupHint}>{notice}</p>)
+          : <p className={styles.setupHint}>{t("模型配置和测试可独立完成。仅在接管 Cursor 时需要安装并信任本地证书。")}</p>}
         {status && <div className={styles.statusList}>
           <div className={styles.statusItem}>
             <span>{t("本地证书")}</span>
@@ -149,9 +164,9 @@ export function CursorTakeover() {
           </div>
         </div>}
         <div className={styles.setupActions}>
-          {status?.compatibility_error ? <span>{t("请在系统设置的「Cursor 版本管理」中查看已验证版本和更新配置。")}</span> : status?.ca === "ready" && degraded ? (
+          {status?.compatibility_error ? <span>{t("请在「设置 → 集成 → Cursor 版本管理」中检查更新设置。")}</span> : status?.ca === "ready" && degraded ? (
             <Button variant="primary" disabled={busy} onClick={() => void reapplyTakeover()}>{t("重新应用接管")}</Button>
-          ) : (
+          ) : status?.ca !== "ready" && (
             <Button variant="primary" disabled={busy || !status} onClick={() => void (waitingForCaRefresh ? refreshCa() : initializeCa())}>
               {waitingForCaRefresh ? t("我已初始化，刷新") : status?.ca === "untrusted" ? t("打开终端安装 CA") : t("初始化 CA")}
             </Button>

@@ -152,16 +152,12 @@ impl CursorHarness {
             .read()
             .ok_or_else(|| Error::Config("BYOK server is not ready".into()))?;
         if self.inner.store.cursor_takeover_enabled().await? {
-            ensure_verified_installation(self.inner.native.app_path())?;
+            ensure_managed_installation(self.inner.native.app_path())?;
             self.inner.native.enable(address).await?;
-            if package::Product::read(self.inner.native.app_path())?.version
-                == operation.prepared.check.version
-            {
-                self.inner
-                    .native
-                    .verify_updated(&operation.prepared.check)
-                    .await?;
-            }
+            self.inner
+                .native
+                .verify_updated(&operation.prepared.check)
+                .await?;
             self.inner.native.verify_catalog().await?;
             self.enable_transport(address).await?;
         } else {
@@ -241,45 +237,72 @@ impl CursorHarness {
         {
             return Err(Error::Config("Cursor version changed outside the interrupted update; inspect the installation before retrying".into()));
         }
-        if current.version == operation.old_version {
-            if !retry_install {
-                return Err(Error::Config("The interrupted Cursor installation has not completed; confirm recovery to retry the verified installer".into()));
-            }
+        let needs_install = current.version == operation.old_version;
+        if needs_install && !retry_install {
+            return Err(Error::Config("The interrupted Cursor installation has not completed; confirm recovery to retry the checked installer".into()));
+        }
+        if !needs_install && current.commit != operation.prepared.check.commit {
+            return Err(Error::Config(
+                "Cursor build changed outside the interrupted update".into(),
+            ));
+        }
+        if needs_install {
             ensure_management_settings()?;
-            if package::checksum(&installer)? != operation.prepared.sha256 {
+        }
+        let revision = NativeAgent::patch_revision();
+        let needs_preflight = operation.prepared.patch_revision != revision;
+        if needs_install || needs_preflight {
+            let checksum = package::checksum(&installer).map_err(|error| {
+                Error::Config(format!(
+                    "Cannot read the checked Cursor installer for recovery: {error}"
+                ))
+            })?;
+            if checksum != operation.prepared.sha256 {
                 return Err(Error::Config(
                     "Cursor installer changed after preflight".into(),
                 ));
             }
             windows::verify(&runtime.root, &installer).await?;
-            let executable =
-                crate::local_app::native_agent::cursor_executable(self.inner.native.app_path())
-                    .canonicalize()?;
-            if windows::running(&runtime.root, &executable).await? {
-                operation.launch = windows::close(&runtime.root, &executable).await?;
-            }
-            self.run_cursor_installer(&mut operation, &installer, &executable)
-                .await?;
-        } else if current.commit != operation.prepared.check.commit {
-            return Err(Error::Config(
-                "Cursor build changed outside the interrupted update".into(),
-            ));
-        } else if retry_install {
-            let executable =
-                crate::local_app::native_agent::cursor_executable(self.inner.native.app_path())
-                    .canonicalize()?;
-            if windows::running(&runtime.root, &executable).await? {
-                operation.launch = windows::close(&runtime.root, &executable).await?;
-            }
         }
-        if operation.prepared.patch_revision != NativeAgent::patch_revision() {
-            let app = runtime
-                .package_dir(&operation.prepared.release)
-                .join(&operation.prepared.stage)
-                .join("resources/app");
-            operation.prepared.check = self.inner.native.check_candidate(&app).await?;
-            operation.prepared.patch_revision = NativeAgent::patch_revision();
+        if needs_preflight {
+            let check = self
+                .preflight_signed_package(
+                    &installer,
+                    &operation.prepared.release,
+                    CancellationToken::new(),
+                )
+                .await?;
+            if check.version != operation.prepared.check.version
+                || check.commit != operation.prepared.check.commit
+            {
+                return Err(Error::Config(
+                    "Cursor build in the checked installer differs from the interrupted update"
+                        .into(),
+                ));
+            }
+            let installed = package::Product::read(self.inner.native.app_path())?;
+            if installed.version != current.version || installed.commit != current.commit {
+                return Err(Error::Config(
+                    "Cursor changed during recovery preflight; retry recovery".into(),
+                ));
+            }
+            operation.prepared.check = check;
+            operation.prepared.patch_revision = revision;
             runtime.journal(&operation)?;
+        }
+        // Recovery can span BYOK upgrades. All prerequisites above must succeed
+        // before closing Cursor or retrying the irreversible installation step.
+        if retry_install {
+            let executable =
+                crate::local_app::native_agent::cursor_executable(self.inner.native.app_path())
+                    .canonicalize()?;
+            if windows::running(&runtime.root, &executable).await? {
+                operation.launch = windows::close(&runtime.root, &executable).await?;
+            }
+            if needs_install {
+                self.run_cursor_installer(&mut operation, &installer, &executable)
+                    .await?;
+            }
         }
         self.complete_cursor_update(&mut operation).await
     }

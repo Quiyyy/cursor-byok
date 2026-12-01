@@ -20,6 +20,16 @@ const FILES: [&str; 4] = [
     "product.json",
 ];
 type Fingerprint = Vec<(PathBuf, SystemTime, u64)>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeCapabilities {
+    pub default_model: bool,
+    pub web_search: bool,
+}
+struct InstalledNative {
+    fingerprint: Fingerprint,
+    capabilities: NativeCapabilities,
+}
 #[derive(Clone, Default)]
 pub(crate) struct NativeCatalog {
     pub available: Vec<Vec<u8>>,
@@ -35,6 +45,26 @@ pub(crate) struct NativeCheck {
     pub version: String,
     pub commit: String,
     pub files: Vec<CheckedFile>,
+    // Journals written before capability reporting contain only core preflight evidence.
+    pub capabilities: Option<NativeCapabilities>,
+}
+impl NativeCheck {
+    pub(super) fn verify_installation(&self, installed: &Self) -> Result<()> {
+        if self.version != installed.version
+            || self.commit != installed.commit
+            || self.files != installed.files
+        {
+            return Err(Error::Config(
+                "Cursor patch sources differ from the checked package".into(),
+            ));
+        }
+        if self.capabilities.is_some() && self.capabilities != installed.capabilities {
+            return Err(Error::Config(
+                "Installed Cursor capabilities differ from package preflight".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CheckedFile {
@@ -55,7 +85,7 @@ struct Inner {
     app: PathBuf,
     directory: PathBuf,
     key: String,
-    installed: Mutex<Option<Fingerprint>>,
+    installed: Mutex<Option<InstalledNative>>,
     catalog: Mutex<Option<CachedCatalog>>,
 }
 impl NativeAgent {
@@ -124,15 +154,7 @@ impl NativeAgent {
     }
     pub(crate) async fn verify_updated(&self, checked: &NativeCheck) -> Result<()> {
         let actual: NativeCheck = serde_json::from_value(self.run("verify", None).await?)?;
-        if actual.version != checked.version
-            || actual.commit != checked.commit
-            || actual.files != checked.files
-        {
-            return Err(Error::Config(
-                "Cursor patch sources differ from the verified package".into(),
-            ));
-        }
-        Ok(())
+        checked.verify_installation(&actual)
     }
     pub(crate) async fn verify_catalog(&self) -> Result<()> {
         let models = self.picker_models(json!([{"id":"gpt-5.4","cursorId":"byok:check","source":"BYOK check","displayName":"BYOK check","contextLength":200000}])).await?;
@@ -145,10 +167,10 @@ impl NativeAgent {
     }
     pub(crate) async fn ensure_managed_runtime(&self, store: &crate::store::Store) -> Result<()> {
         if store.cursor_update_settings().await?.enabled {
-            super::update::ensure_verified_installation(&self.inner.app)?;
             if !self.is_current().await {
                 return Err(Error::Config("Cursor installation changed; restart managed takeover before using native models".into()));
             }
+            super::update::ensure_managed_installation(&self.inner.app)?;
         }
         Ok(())
     }
@@ -186,7 +208,9 @@ impl NativeAgent {
         let installed = self.inner.installed.lock().await;
         let fingerprint = self.fingerprint();
         let mut cache = self.inner.catalog.lock().await;
-        if installed.is_none() || fingerprint.as_ref().ok() != installed.as_ref() {
+        if installed.is_none()
+            || fingerprint.as_ref().ok() != installed.as_ref().map(|i| &i.fingerprint)
+        {
             *cache = None;
             return Err(Error::Config("Cursor native takeover is not ready or installation files changed; reopen managed takeover".into()));
         }
@@ -241,15 +265,13 @@ impl NativeAgent {
             .collect()
     }
     pub async fn is_current(&self) -> bool {
-        self.inner
-            .installed
-            .lock()
-            .await
-            .as_ref()
-            .is_some_and(|installed| {
-                self.fingerprint()
-                    .is_ok_and(|current| *installed == current)
-            })
+        self.current_capabilities().await.is_some()
+    }
+
+    pub(super) async fn current_capabilities(&self) -> Option<NativeCapabilities> {
+        let installed = self.inner.installed.lock().await;
+        let installed = installed.as_ref()?;
+        (self.fingerprint().ok()? == installed.fingerprint).then_some(installed.capabilities)
     }
 
     pub async fn enable(&self, address: std::net::SocketAddr) -> Result<bool> {
@@ -257,17 +279,25 @@ impl NativeAgent {
         self.write_connection(true, Some(address))?;
         if installed
             .as_ref()
-            .is_some_and(|old| self.fingerprint().as_ref().is_ok_and(|new| old == new))
+            .is_some_and(|old| self.fingerprint().is_ok_and(|new| old.fingerprint == new))
         {
             return Ok(false);
         }
-        let result = self.install(false).await;
+        let result = async {
+            let result = self.run("install", None).await?;
+            let capabilities = serde_json::from_value(result["capabilities"].clone())?;
+            let fingerprint = self.fingerprint()?;
+            *installed = Some(InstalledNative {
+                fingerprint,
+                capabilities,
+            });
+            Ok(result["changed"].as_bool().unwrap_or(false))
+        }
+        .await;
         match result {
-            Ok(changed) => {
-                *installed = Some(self.fingerprint()?);
-                Ok(changed)
-            }
+            Ok(changed) => Ok(changed),
             Err(error) => {
+                *installed = None;
                 self.write_connection(false, None)?;
                 Err(error)
             }
@@ -277,7 +307,7 @@ impl NativeAgent {
         let mut installed = self.inner.installed.lock().await;
         self.write_connection(false, None)?;
         if self.inner.directory.join("installations").exists() && self.inner.app.exists() {
-            self.install(true).await?;
+            self.run("restore", None).await?;
         }
         *installed = None;
         Ok(())
@@ -294,12 +324,6 @@ impl NativeAgent {
         )?;
         std::fs::rename(temporary, file)?;
         Ok(())
-    }
-    async fn install(&self, restore: bool) -> Result<bool> {
-        let result = self
-            .run(if restore { "restore" } else { "install" }, None)
-            .await?;
-        Ok(result["changed"].as_bool().unwrap_or(false))
     }
     async fn run(&self, mode: &str, input: Option<&[u8]>) -> Result<serde_json::Value> {
         self.run_at(mode, input, &self.inner.app).await
@@ -435,11 +459,23 @@ mod lifecycle_tests {
             .app
             .join("extensions/cursor-agent-host/dist/900.js");
         std::fs::write(&chunk, "control").unwrap();
-        *native.inner.installed.lock().await = Some(native.fingerprint().unwrap());
+        let capabilities = NativeCapabilities {
+            default_model: false,
+            web_search: true,
+        };
+        *native.inner.installed.lock().await = Some(InstalledNative {
+            fingerprint: native.fingerprint().unwrap(),
+            capabilities,
+        });
+        assert_eq!(native.current_capabilities().await, Some(capabilities));
         assert!(native.is_current().await);
         std::fs::write(&chunk, "updated control").unwrap();
         assert!(!native.is_current().await);
-        *native.inner.installed.lock().await = Some(native.fingerprint().unwrap());
+        assert_eq!(native.current_capabilities().await, None);
+        *native.inner.installed.lock().await = Some(InstalledNative {
+            fingerprint: native.fingerprint().unwrap(),
+            capabilities,
+        });
         std::fs::rename(&chunk, chunk.with_file_name("901.js")).unwrap();
         assert!(!native.is_current().await);
     }
