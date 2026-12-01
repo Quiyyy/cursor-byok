@@ -64,6 +64,21 @@ test("optional Cursor features can be unavailable while takeover stays enabled",
   await expect(dialog.getByRole("button", { name: "初始化 CA" })).toHaveCount(0);
 });
 
+test("degraded takeover preserves a known manual default-model requirement", async ({ page, app }) => {
+  await page.route("**/api/harness/cursor/status", route => route.fulfill({ json: {
+    ca: "ready", integration: "degraded", settings_applied: false,
+    capabilities: { defaultModel: false, webSearch: true },
+  } }));
+  await page.goto(`${app.origin}/__byok-api__/#/models`);
+  await expect(page.getByRole("button", { name: "查看接入诊断" })).toBeVisible();
+  await page.getByRole("button", { name: "设为默认", exact: true }).click();
+  await expect(page.getByText("已保存默认模型。此版本需要在新对话中手动选择模型。", { exact: true })).toBeVisible();
+  const saved = page.getByRole("button", { name: "默认 · 手动选模", exact: true });
+  await expect(saved).toBeVisible();
+  await saved.click();
+  await expect(page.getByRole("button", { name: "设为默认", exact: true })).toBeVisible();
+});
+
 for (const takeoverEnabled of [false, true]) {
   test(`failed model tests keep quick start unverified with takeover ${takeoverEnabled ? "on" : "off"}`, async ({ page, app }) => {
     await page.setViewportSize({ width: 820, height: 558 });

@@ -37,7 +37,7 @@ export function CursorSettingsPage() {
   const { models, busy, saving: cursorBusy, error: modelsError, modelSettings, savingModelSettings, cursorModelSettings, savingCursorDefaultModel } = useModelsStore();
   const { plugins } = usePluginsStore();
   const { cursorHarness } = useCursorStore();
-  const defaultModelManual = cursorHarness?.integration === "enabled" && cursorHarness.capabilities?.defaultModel === false;
+  const defaultModelManual = cursorHarness?.capabilities?.defaultModel === false;
   const navigate = useNavigate();
   const message = useMessage();
   const [draft, setDraft] = useState<CursorModelDraft | null>(null);
@@ -356,7 +356,7 @@ export function CursorSettingsPage() {
       if (await modelsStore.setCursorDefaultModel(id)) {
         const harness = cursorStore.getSnapshot().cursorHarness;
         if (!id) message(t("已取消默认模型，恢复由 Cursor 管理"));
-        else if (harness?.integration === "enabled" && harness.capabilities?.defaultModel === false) {
+        else if (harness?.capabilities?.defaultModel === false) {
           message(t("已保存默认模型。此版本需要在新对话中手动选择模型。"));
         } else message(t("默认模型已更新，新建 Cursor 对话时生效"));
       } else {
