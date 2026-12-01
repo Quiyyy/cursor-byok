@@ -89,7 +89,6 @@ async fn fixture() -> (tempfile::TempDir, crate::store::Store, axum::Router) {
             directory: directory.path().join("native"),
             key: "native-test-key".into(),
             installed: Mutex::new(None),
-            catalog: Mutex::new(None),
         }),
     };
     let router = crate::api::byok::native_router(

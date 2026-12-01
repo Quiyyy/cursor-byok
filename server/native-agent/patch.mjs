@@ -54,32 +54,49 @@ export function patchAgentHost(patch, bridgePath, control) {
   patch.replace(method.start, method.end, generate(patchedMethod, {compact: true}).code);
   return bindSearch;
 }
+function collectFactoryExports(call, factories) {
+  const {callee, arguments: args} = call.node;
+  if (callee.type !== 'MemberExpression' || callee.computed || callee.property.name !== 'd' || args[1]?.type !== 'ObjectExpression') return;
+  const owner = call.getFunctionParent();
+  const property = owner?.isObjectMethod() ? owner : owner?.parentPath;
+  if (!(property?.isObjectMethod() || property?.isObjectProperty()) || property.node.key.type !== 'NumericLiteral') return;
+  const [, exports, loader] = owner.node.params;
+  if (exports?.type !== 'Identifier' || loader?.type !== 'Identifier'
+      || args[0]?.name !== exports.name || callee.object.name !== loader.name) return;
+  if (call.scope.getBinding(exports.name)?.identifier !== exports
+      || call.scope.getBinding(loader.name)?.identifier !== loader) return;
+  for (const entry of args[1].properties) {
+    if (entry.type !== 'ObjectProperty' || entry.computed) continue;
+    const name = entry.key.name ?? entry.key.value;
+    if (!factories.has(name)) continue;
+    if (factories.get(name) !== null) throw Error(`Ambiguous Cursor runtime export: ${name}`);
+    factories.set(name, property.node.key.value);
+  }
+}
+
 function exposeNativeClient(patch) {
   const {source} = patch;
-  const modules = [],
-    modelTypes = [];
+  const factories = new Map(['LocalAgentClient', 'buildBottlerocketPickerModels', 'fetchLocalProviderModels'].map(name => [name, null]));
+  const modelTypes = [];
   patch.visit({
-    ObjectMethod(p) {
-      if (p.node.key.type === 'NumericLiteral' && source.slice(p.node.start, p.node.end).includes('LocalAgentClient:')) {
-        if (!source.slice(p.node.start, p.node.end).includes('buildBottlerocketPickerModels:')) throw Error('Unsupported Cursor native model catalog factory');
-        if (!source.slice(p.node.start, p.node.end).includes('fetchLocalProviderModels:')) throw Error('Unsupported Cursor native metadata refresh');
-        modules.push(p.node.key.value);
-      }
-    },
     CallExpression(p) {
       const node = p.node;
+      collectFactoryExports(p, factories);
       if (node.callee?.property?.name !== 'fromBinary' || node.arguments[0]?.property?.name !== 'defaultModel') return;
       const type = node.callee.object,
         binding = p.scope.getBinding(type.object?.name)?.path.node;
       if (binding?.init?.callee?.name === '__webpack_require__' && binding.init.arguments[0]?.type === 'NumericLiteral') modelTypes.push(`__webpack_require__(${binding.init.arguments[0].value}).${type.property.name}`);
     }
   });
-  if (modules.length !== 1) throw new Error('Expected one native LocalAgentClient export module');
+  for (const [name, id] of factories) {
+    if (id === null) throw Error(`Missing Cursor runtime export: ${name}`);
+  }
   if (modelTypes.length !== 1) throw new Error('Expected one native ModelDetails constructor');
   const marker = 'const __webpack_export_target__=exports;';
   if (source.split(marker).length !== 2) throw new Error('Expected one extension export boundary');
   const start = source.indexOf(marker);
-  patch.replace(start, start, `__webpack_exports__.__byokLocalAgentClient=()=>__webpack_require__(${modules[0]}).LocalAgentClient;__webpack_exports__.__byokRefreshModels=endpoint=>__webpack_require__(${modules[0]}).fetchLocalProviderModels(endpoint);__webpack_exports__.__byokModelCatalog=models=>__webpack_require__(${modules[0]}).buildBottlerocketPickerModels(models);__webpack_exports__.__byokCreateModelDetails=id=>new (${modelTypes[0]})({modelId:id});`);
+  const ref = name => `__webpack_require__(${factories.get(name)}).${name}`;
+  patch.replace(start, start, `__webpack_exports__.__byokLocalAgentClient=()=>${ref('LocalAgentClient')};__webpack_exports__.__byokRefreshModels=endpoint=>${ref('fetchLocalProviderModels')}(endpoint);__webpack_exports__.__byokModelCatalog=models=>${ref('buildBottlerocketPickerModels')}(models);__webpack_exports__.__byokCreateModelDetails=id=>new (${modelTypes[0]})({modelId:id});`);
 }
 
 export function patchLocalRuntime(source, bridgePath, searchPath) {

@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import Module, { createRequire } from 'node:module';
 import { BundlePatch, UnsupportedOptionalBoundary } from './bundle-patch.mjs';
@@ -33,9 +34,9 @@ function nativeBundles(host, runtime, owner, directory, cache) {
   if (cache) {
     try {
       const saved = JSON.parse(read(cache.file));
-      if (saved.key === key && typeof saved.webSearch === 'boolean' && saved.files.length === inputs.length &&
+      if (saved.key === key && Array.isArray(saved.chunkIds) && saved.chunkIds.every(Number.isSafeInteger) && typeof saved.webSearch === 'boolean' && saved.files.length === inputs.length &&
           saved.files.every(file => typeof file.source === 'string' && hash(file.source) === file.sha256)) {
-        return {sources: saved.files.map(file => file.source), webSearch: saved.webSearch, cached: true};
+        return {sources: saved.files.map(file => file.source), webSearch: saved.webSearch, chunkIds: saved.chunkIds, cached: true};
       }
     } catch { /* A missing or damaged cache can be regenerated from the installation. */ }
   }
@@ -65,23 +66,30 @@ function nativeBundles(host, runtime, owner, directory, cache) {
   if (separate) sources.push(chunk.apply());
   if (cache) {
     try {
-      write(cache.file, JSON.stringify({key, webSearch, files: sources.map(source => ({source, sha256: hash(source)}))}));
+      write(cache.file, JSON.stringify({key, webSearch, chunkIds, files: sources.map(source => ({source, sha256: hash(source)}))}));
     } catch (error) {
       console.error('Could not save Cursor native patch cache:', error.message);
     }
   }
-  return {sources, webSearch, cached: false};
+  return {sources, webSearch, chunkIds, cached: false};
 }
 
 function prepare(app, directory, readEntry, cache) {
   const entries = baseFiles.map(readEntry);
   const hostDirectory = path.dirname(baseFiles[0]);
-  const candidates = [entries[0], ...fs.readdirSync(path.join(app, hostDirectory))
-    .filter(file => /^\d+\.js$/.test(file)).map(file => readEntry(`${hostDirectory}/${file}`))]
-    .filter(entry => entry.original.includes('contextInjection:') && entry.original.includes('onInjectionStateChange'));
+  const chunks = fs.readdirSync(path.join(app, hostDirectory)).filter(file => /^\d+\.js$/.test(file));
+  const candidates = [entries[0], ...chunks.map(file => readEntry(`${hostDirectory}/${file}`))].filter(entry =>
+    entry.original.includes('contextInjection:') && entry.original.includes('onInjectionStateChange'));
   if (candidates.length !== 1) throw Error('Unsupported Cursor: expected one native turn control bundle');
   const owner = candidates[0];
-  const {sources, webSearch, cached} = nativeBundles(entries[0], entries[1], owner, directory, cache);
+  const {sources, webSearch, chunkIds, cached} = nativeBundles(entries[0], entries[1], owner, directory, cache);
+  const dependencies = [];
+  for (const id of chunkIds) {
+    const name = `${id}.js`;
+    if (!chunks.includes(name)) throw Error(`Missing Cursor Host dependency: ${name}`);
+    const file = `${hostDirectory}/${name}`;
+    if (file !== owner.file) dependencies.push({file, sha256:hash(readEntry(file).original)});
+  }
   if (owner.file !== baseFiles[0]) entries.push(owner);
   const files = entries.map(entry => entry.file);
   const current = entries.map(entry => entry.current);
@@ -103,14 +111,14 @@ function prepare(app, directory, readEntry, cache) {
   }
   generated.push(JSON.stringify(product, null, 2));
   if (owner.file !== baseFiles[0]) generated.push(sources[2]);
-  return {files, current, originals, generated, product, cached, capabilities: {defaultModel, webSearch}};
+  return {files, current, originals, generated, product, cached, dependencies, capabilities: {defaultModel, webSearch}};
 }
 
 // Preflight exercises native model factories without starting an Agent.
-export async function check(appPath, directory) {
+export async function check(appPath, directory, originalFiles = new Map()) {
   const app = fs.realpathSync(appPath);
-  const {files, originals, generated, product, capabilities} = prepare(app, directory, file => {
-    const original = readSource(app, file);
+  const {files, originals, generated, product, capabilities, dependencies} = prepare(app, directory, file => {
+    const original = originalFiles.get(file) ?? readSource(app, file);
     return {file, original, current:original};
   });
   const filename = path.join(app, baseFiles[1]);
@@ -132,16 +140,37 @@ export async function check(appPath, directory) {
     const client = new Client({localProvider:{kind:'http',endpoints:[{baseUrl:'http://127.0.0.1:1/v1',apiKey:'fixture'}]}, defaultModel:details, availableModels:()=>[details], privacyMode:2, customHeaders:{}, maxRetries:10, enableSmartModeClassifier:true});
     if (typeof client.run !== 'function') throw Error('Native client Run entry is unavailable');
   } finally { Module._load = load; }
-  return {version:product.version, commit:product.commit, capabilities, files:files.map((file,i)=>({file,sha256:hash(originals[i])}))};
+  return {version:product.version, commit:product.commit, capabilities, files:files.map((file,i)=>({file,sha256:hash(originals[i])})).concat(dependencies)};
 }
 
-export function verify(appPath, directory) {
+function verifiedManifest(appPath, directory, originalFiles) {
   const app = fs.realpathSync(appPath), base = path.join(directory, 'installations', hash(app));
   const manifest = JSON.parse(read(path.join(base, 'manifest.json')));
   for (const [i, entry] of manifest.files.entries()) {
-    if (hash(readSource(app, entry.file)) !== entry.patched || hash(read(path.join(base, `original-${i}.js`))) !== entry.original) throw Error(`Cursor BYOK installed file verification failed: ${entry.file}`);
+    const original = read(path.join(base, `original-${i}.js`));
+    if (hash(readSource(app, entry.file)) !== entry.patched || hash(original) !== entry.original) throw Error(`Cursor BYOK installed file verification failed: ${entry.file}`);
+    originalFiles?.set(entry.file, original);
   }
-  return {version:manifest.version, commit:manifest.commit, capabilities:manifest.capabilities, files:manifest.files.map(entry=>({file:entry.file,sha256:entry.original}))};
+  const dependencies = manifest.dependencies ?? [];
+  for (const entry of dependencies) {
+    if (hash(readSource(app, entry.file)) !== entry.sha256) throw Error(`Cursor Host dependency changed: ${entry.file}`);
+  }
+  return manifest;
+}
+function installationCheck(manifest, digest = 'original') {
+  return {version:manifest.version, commit:manifest.commit, capabilities:manifest.capabilities,
+    files:manifest.files.map(entry=>({file:entry.file,sha256:entry[digest]})).concat(manifest.dependencies ?? [])};
+}
+export function verify(app, directory) {
+  return installationCheck(verifiedManifest(app, directory));
+}
+export async function recheck(app, directory, checkLayout = true) {
+  const originals = checkLayout ? new Map() : undefined;
+  const manifest = verifiedManifest(app, directory, originals);
+  if (originals && !isDeepStrictEqual(await check(app, directory, originals), installationCheck(manifest))) {
+    throw Error('Cursor runtime no longer matches the installed preflight');
+  }
+  return installationCheck(manifest, 'patched');
 }
 export function install(appPath, directory, restore = false, revision) {
   directory = path.resolve(directory);
@@ -177,11 +206,12 @@ export function install(appPath, directory, restore = false, revision) {
     };
   }
   const cache = revision ? {file: path.join(base, 'native-bundles.json'), revision} : undefined;
-  const {files, current, originals, generated, product, cached, capabilities} = prepare(app, directory, readEntry, cache);
+  const {files, current, originals, generated, product, cached, capabilities, dependencies} = prepare(app, directory, readEntry, cache);
   const manifest = {
     version: product.version,
     commit: product.commit,
     capabilities,
+    dependencies,
     files: files.map((file, i) => ({
       file,
       original: hash(originals[i]),
@@ -205,6 +235,7 @@ export function install(appPath, directory, restore = false, revision) {
   return {
     changed: generated.some((s, i) => s !== current[i]),
     cached,
+    activeCheck: installationCheck(manifest, 'patched'),
     ...manifest
   };
 }
@@ -214,6 +245,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.log(JSON.stringify(await check(process.argv[2], process.argv[3])));
     } else if (process.argv[4] === 'verify') {
       console.log(JSON.stringify(verify(process.argv[2], process.argv[3])));
+    } else if (['recheck', 'verify-active'].includes(process.argv[4])) {
+      console.log(JSON.stringify(await recheck(process.argv[2], process.argv[3], process.argv[4] === 'recheck')));
     } else if (process.argv[4] === 'catalog') {
       // The exported native picker factory owns effort choices and model-family defaults.
       const models = JSON.parse(fs.readFileSync(0, 'utf8'));
@@ -245,6 +278,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     } else console.log(JSON.stringify(install(process.argv[2], process.argv[3], process.argv[4] === 'restore', process.argv[5])));
   } catch (error) {
     console.error(error.message);
-    process.exitCode = 1;
+    // Cache a completed incompatibility check. Filesystem and process errors can be retried.
+    const checking = ['verify-active', 'recheck'].includes(process.argv[4]);
+    process.exitCode = checking && (!error.code || error.code === 'BABEL_PARSER_SYNTAX_ERROR') ? 2 : 1;
   }
 }
