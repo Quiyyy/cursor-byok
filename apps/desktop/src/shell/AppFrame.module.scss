@@ -1,6 +1,7 @@
 .shell {
-  --app-menu-width: 164px;
+  --app-menu-width: 200px;
   --window-safe-top: var(--window-header-height);
+  --window-menu-top: var(--window-safe-top);
   --window-corner-safe-bottom: 0px;
   position: relative;
   width: 100%;

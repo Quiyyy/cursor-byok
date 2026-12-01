@@ -1,30 +1,38 @@
-.primary {
-  min-height: 30px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 11px;
-  color: var(--vscode-button-foreground);
-  background: var(--vscode-button-background);
-  border: 0;
-  border-radius: 5px;
-  &:disabled { opacity: .5; cursor: not-allowed; }
-}
+@use "../../styles/typography" as type;
 
+// Buttons are pills: primary = solid neutral (black in light, white in dark),
+// secondary = outlined, iconButton = borderless square.
+.primary,
 .secondary {
   min-height: 30px;
   height: 30px;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  padding: 0 9px;
-  color: var(--vscode-input-foreground);
-  background: var(--vscode-input-background);
-  border: 1px solid var(--vscode-input-border, var(--vscode-sideBar-border));
-  border-radius: 6px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: type.$font-size-base;
   white-space: nowrap;
-  &:hover { background: var(--vscode-list-hoverBackground); }
-  &:disabled { opacity: .5; cursor: not-allowed; }
+  transition: background 120ms ease, opacity 120ms ease;
+
+  &:disabled { opacity: .45; cursor: not-allowed; }
+}
+
+.primary {
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border: 1px solid transparent;
+
+  &:hover:not(:disabled) { opacity: .86; }
+}
+
+.secondary {
+  color: var(--vscode-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border);
+
+  &:hover:not(:disabled) { background: var(--vscode-list-hoverBackground); }
 }
 
 .ghost {
@@ -38,7 +46,7 @@
   color: var(--vscode-descriptionForeground);
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: 999px;
   white-space: nowrap;
 
   &:hover:not(:disabled),
@@ -51,36 +59,38 @@
 }
 
 .small {
-  min-height: 24px;
-  height: 24px;
-  padding-inline: 7px;
-  border-radius: 4px;
+  min-height: 26px;
+  height: 26px;
+  padding-inline: 11px;
+  font-size: type.$font-size-xs;
 }
 
 .iconButton {
-  width: 25px;
-  height: 25px;
+  width: 28px;
+  height: 28px;
   display: grid;
   place-items: center;
+  flex: 0 0 auto;
   padding: 0;
-  color: inherit;
+  color: var(--vscode-descriptionForeground);
   text-decoration: none;
   background: transparent;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--oa-control-radius);
 
-  &:hover {
+  &:hover:not(:disabled) {
+    color: var(--vscode-foreground);
     background: var(--vscode-list-hoverBackground);
   }
 
   &:disabled {
-    opacity: 0.5;
+    opacity: 0.4;
     cursor: default;
   }
 }
 
 .danger:hover {
-  color: var(--vscode-errorForeground, #f48771);
+  color: var(--vscode-errorForeground);
 }
 
 .spin {

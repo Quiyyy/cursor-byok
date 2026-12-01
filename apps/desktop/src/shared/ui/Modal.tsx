@@ -14,6 +14,7 @@ type ModalProps = {
   wide?: boolean;
   compact?: boolean;
   fullHeight?: boolean;
+  drawer?: boolean;
   role?: "dialog" | "alertdialog";
   ariaDescribedBy?: string;
   initialFocus?: "first" | "submit";
@@ -41,7 +42,7 @@ function focusableElements(root: HTMLElement) {
 
 let openModalCount = 0;
 
-export function Modal({ id, open, title, children, banner, busy, wide, compact, fullHeight, role = "dialog", ariaDescribedBy, initialFocus = "first", onClose, onSubmit, secondaryAction, closeLabel = t("取消"), submitLabel = t("保存"), submitDisabled = false }: ModalProps) {
+export function Modal({ id, open, title, children, banner, busy, wide, compact, fullHeight, drawer, role = "dialog", ariaDescribedBy, initialFocus = "first", onClose, onSubmit, secondaryAction, closeLabel = t("取消"), submitLabel = t("保存"), submitDisabled = false }: ModalProps) {
   const dialog = useRef<HTMLDivElement>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
   const backdropPressed = useRef(false);
@@ -103,7 +104,7 @@ export function Modal({ id, open, title, children, banner, busy, wide, compact, 
   }, [initialFocus, open]);
   if (!open) return null;
   return createPortal(<div
-    className={styles.mask}
+    className={[styles.mask, drawer && styles.drawerMask].filter(Boolean).join(" ")}
     onMouseDown={(event) => { backdropPressed.current = event.target === event.currentTarget; }}
     onClick={(event) => {
       if (backdropPressed.current && event.target === event.currentTarget && !busy && !onSubmit && role !== "alertdialog") {

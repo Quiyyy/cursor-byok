@@ -37,14 +37,14 @@ function presetRange(preset: Exclude<OverviewRangePreset, "custom">, now = new D
     start.setHours(0, 0, 0, 0);
     return { startMs: start.getTime(), endMs };
   }
-  if (preset === "month") {
+  if (preset === "calendar-month") {
     const start = new Date(now);
     start.setMonth(start.getMonth() - 1);
     return { startMs: start.getTime(), endMs };
   }
   const duration = preset === "ten-minutes" ? 10 * 60_000
     : preset === "hour" ? 60 * 60_000
-    : 7 * 24 * 60 * 60_000;
+    : (preset === "month" ? 30 : preset === "week" ? 7 : 1) * 24 * 60 * 60_000;
   return { startMs: now.getTime() - duration, endMs };
 }
 
@@ -177,7 +177,7 @@ export function HomePage() {
     },
     {
       key: "daily-token-usage",
-      estimatedHeight: 190,
+      estimatedHeight: 236,
       content: <DailyTokenUsageChart
         data={dailyTokenUsage}
         granularity={filteredOverview.token_usage_granularity}
@@ -209,6 +209,6 @@ export function HomePage() {
       onCustomApply={applyCustom}
       onRefresh={() => void refresh()}
     /></PageActions>
-    <PageContent title={t("运行概览")} sections={sections} />
+    <PageContent title={t("概览")} sections={sections} />
   </>;
 }

@@ -4,16 +4,15 @@
   min-width: 0;
 }
 
+// Text tabs: the selected tab is darker and bolder; no underline or fill.
 .list {
   display: flex;
-  gap: 4px;
-  border-bottom: 1px solid var(--vscode-sideBar-border);
+  gap: 16px;
 }
 
 .tab {
-  position: relative;
-  min-height: 32px;
-  padding: 0 10px;
+  min-height: 28px;
+  padding: 0;
   color: var(--vscode-descriptionForeground);
   font-size: type.$font-size-base;
   background: transparent;
@@ -21,25 +20,15 @@
 
   &:hover {
     color: var(--vscode-foreground);
-    background: var(--vscode-list-hoverBackground);
   }
 
   &[aria-selected="true"] {
     color: var(--vscode-foreground);
-
-    &::after {
-      position: absolute;
-      right: 8px;
-      bottom: -1px;
-      left: 8px;
-      height: 2px;
-      content: "";
-      background: var(--vscode-focusBorder);
-    }
+    font-weight: 600;
   }
 }
 
 .panel {
   min-width: 0;
-  padding-top: 16px;
+  padding-top: 12px;
 }

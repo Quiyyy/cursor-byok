@@ -7,8 +7,7 @@
   right: 0;
   left: 0;
   height: var(--window-header-height);
-  background: var(--vscode-editorWidget-background);
-  border-bottom: 1px solid var(--vscode-sideBar-border);
+  background: transparent;
   -webkit-user-select: none;
   user-select: none;
 }
@@ -25,32 +24,32 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 8px;
-  padding-right: 0px;
+  padding: 0;
+  [data-macos] & { padding-left: 8px; }
   pointer-events: none;
 }
 
 .identity {
-  position: relative;
-  z-index: 1;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
-  color: var(--vscode-foreground);
-  font-size: type.$font-size-base;
-  font-weight: 600;
-  pointer-events: none;
-
-  img {
-    width: 20px;
-    height: 20px;
-    flex: 0 0 auto;
-  }
+  gap: 6px;
+  margin-left: 17px;
+  transform: translateY(3px);
+  color: var(--vscode-descriptionForeground);
+  font-size: type.$font-size-xs;
+  font-weight: 500;
+  line-height: 1;
 }
 
-// Leave the native macOS traffic lights and their drag area unobstructed.
-.root[data-macos] .identity {
-  position: absolute;
-  left: 80px;
+.mark {
+  width: 21px;
+  height: 21px;
+  stroke: #5278ab;
+
+  :root[data-theme="default-dark"] & { stroke: #8faecc; }
+}
+
+.demo {
+  color: var(--vscode-descriptionForeground);
+  font-weight: 400;
 }

@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { api, pluginText, type PluginDescriptor, type PluginImportFile, type PluginRuntimePhase, type PluginRuntimeStatus } from "../../shared/api";
 import { useI18n } from "../../i18n/store";
+import { searchIcon } from "../../shared/ui/icons";
+import { Icon } from "../../shared/ui/Icon";
+import controls from "../../shared/ui/Controls.module.scss";
 import { PageContent } from "../../shell/layout/PageContent";
 import { useSettingsStore } from "../settings/state";
 import { pluginsStore, usePluginsStore } from "./state";
@@ -24,10 +27,10 @@ export function PluginManagementPage() {
   const [progressOpen, setProgressOpen] = useState(false);
   const [starting, setStarting] = useState(false);
   const [selected, setSelected] = useState<{ pluginId: string; mode: "add" | PluginSettingsTab; providerId?: string } | null>(null);
+  const [showFilters, setShowFilters] = useState(false);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [params, setParams] = useSearchParams();
-  const navigate = useNavigate();
   const requestedPlugin = params.get("plugin");
   const requestedTab = params.get("tab") === "models" ? "models" : "accounts";
   const requestedProvider = params.get("provider") ?? undefined;
@@ -101,8 +104,8 @@ export function PluginManagementPage() {
   });
 
   return <>
-    <PageActions><Button onClick={() => navigate("/models")}>{t("查看模型")}</Button></PageActions>
-    {pluginRuntime?.state === "ready" && <PageActions position="filters"><div className={styles.toolbar}>
+    <PageActions>{pluginRuntime?.state === "ready" && <button type="button" className={controls.iconButton} aria-label={t("搜索服务或账号")} aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}><Icon icon={searchIcon} /></button>}</PageActions>
+    {showFilters && pluginRuntime?.state === "ready" && <PageActions position="filters"><div className={styles.toolbar}>
       <TextInput aria-label={t("搜索服务或账号")} placeholder={t("搜索服务或账号")} value={query} onChange={(event) => setQuery(event.target.value)} />
       <Select ariaLabel={t("连接状态")} value={filter} onChange={setFilter} options={[
         { value: "all", label: t("全部服务") },
@@ -111,11 +114,11 @@ export function PluginManagementPage() {
       ]} />
     </div></PageActions>}
     <PageContent
-      title={t("账号连接")}
+      title={t("插件")}
       sections={pluginRuntime?.state !== "ready"
         ? [{ key: "runtime", estimatedHeight: 250, content: <RuntimeGate status={pluginRuntime} error={error} starting={starting} onInitialize={() => void initialize()} /> }]
         : visiblePlugins.length
-          ? visiblePlugins.map((plugin) => ({ key: plugin.id, estimatedHeight: 96, content: <PluginCard plugin={plugin} onOpen={(pluginId, mode) => setSelected({ pluginId, mode })} /> }))
+          ? [{ key: "plugins", estimatedHeight: visiblePlugins.length * 58, content: <Card>{visiblePlugins.map((plugin) => <PluginCard key={plugin.id} plugin={plugin} onOpen={(pluginId, mode) => setSelected({ pluginId, mode })} />)}</Card> }]
           : [{ key: "empty", estimatedHeight: 180, content: <div className={styles.empty}>
             {plugins.length === 0 && busy ? <strong>{t("正在加载服务列表…")}</strong>
               : plugins.length === 0 && error ? <>
@@ -267,7 +270,7 @@ function PluginCard({ plugin, onOpen }: {
   ];
 
   return (
-    <Card className={styles.pluginCard} data-attention={invalidCount ? "invalid" : coolingCount ? "cooling" : undefined}>
+    <div className={styles.pluginCard} data-attention={invalidCount ? "invalid" : coolingCount ? "cooling" : undefined}>
       <div className={styles.pluginCardTop}>
         <img className={styles.pluginIcon} src={plugin.icon} alt="" />
         <div className={styles.pluginIdentity}>
@@ -310,7 +313,7 @@ function PluginCard({ plugin, onOpen }: {
           />
         )}
       </div>
-    </Card>
+    </div>
   );
 }
 

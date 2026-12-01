@@ -13,8 +13,9 @@ import { FormField, SecretTextInput, TextInput } from "../../shared/ui/FormContr
 import controls from "../../shared/ui/Controls.module.scss";
 import { Icon } from "../../shared/ui/Icon";
 import { Modal } from "../../shared/ui/Modal";
-import { addIcon } from "../../shared/ui/icons";
+import { plusIcon, playIcon, searchIcon } from "../../shared/ui/icons";
 import { useMessage } from "../../shared/ui/message";
+import { TextTabs } from "../../shared/ui/TextTabs";
 import { PageActions } from "../../shell/PageActions";
 import { usePluginsStore } from "../plugins/state";
 import { modelsStore, useModelsStore } from "./state";
@@ -28,7 +29,7 @@ function readInitialGrouping(): CursorModelGrouping {
   } catch {
     // Ignore storage access errors in restricted environments.
   }
-  return "provider";
+  return "flat";
 }
 
 export function CursorSettingsPage() {
@@ -48,6 +49,7 @@ export function CursorSettingsPage() {
   const [savingAndTesting, setSavingAndTesting] = useState(false);
   const [batchTesting, setBatchTesting] = useState(false);
   const [grouping, setGroupingState] = useState<CursorModelGrouping>(readInitialGrouping);
+  const [showFilters, setShowFilters] = useState(false);
   const [query, setQuery] = useState("");
   const [settingsGroup, setSettingsGroup] = useState<CursorModelGroup | null>(null);
   const [groupNameDraft, setGroupNameDraft] = useState("");
@@ -322,7 +324,7 @@ export function CursorSettingsPage() {
         <strong>{t("还没有添加模型")}</strong>
         <span>{t("添加 API 模型，或连接账号导入模型。")}</span>
         <div className={styles.emptyActions}>
-          <Button variant="primary" disabled={cursorBusy} onClick={openNew}><Icon icon={addIcon} size="1.1em" />{t("添加模型")}</Button>
+          <Button variant="primary" disabled={cursorBusy} onClick={openNew}><Icon icon={plusIcon} size="1.1em" />{t("添加")}</Button>
           <Button onClick={() => navigate("/providers")}>{t("连接账号")}</Button>
         </div>
       </div>
@@ -372,14 +374,15 @@ export function CursorSettingsPage() {
   const activeGroups = grouping === "provider" ? visibleProviderGroups : visibleTypeGroups;
   const pluginSectionHeight = visiblePluginModels.length > 0 ? 60 + visiblePluginModels.length * 56 : 0;
   const estimatedModelHeight = grouping === "flat"
-    ? Math.max(380, Math.ceil(visibleModels.length / 2) * 196 + pluginSectionHeight)
+    ? Math.max(380, visibleModels.length * 48 + pluginSectionHeight)
     : Math.max(380, activeGroups.reduce((height, group) => height + 60 + group.models.length * 56, 0) + Math.max(0, activeGroups.length - 1) * 20 + pluginSectionHeight);
 
   return <>
     <PageActions position="left">
-      <Button variant="ghost" disabled={cursorBusy || (!batchTesting && (!testTargets.length || testingModelHashes.size > 0))} onClick={() => void (batchTesting ? cancelAllModelTests() : testAllModels())}>{batchTesting ? t("取消全部测试") : t("测试全部")}</Button>
+      <TextTabs<CursorModelGrouping> ariaLabel={t("视图")} value={grouping} onChange={setGrouping} options={[{ value: "flat", label: t("列表") }, { value: "provider", label: t("供应商") }, ...(grouping === "type" ? [{ value: "type" as const, label: t("按协议分组") }] : [])]} />
+      <Button variant="ghost" disabled={cursorBusy || (!batchTesting && (!testTargets.length || testingModelHashes.size > 0))} onClick={() => void (batchTesting ? cancelAllModelTests() : testAllModels())}><Icon icon={playIcon} size="1em" />{batchTesting ? t("取消全部测试") : t("测试全部")}</Button>
     </PageActions>
-    {(testTargets.length > 4 || query.length > 0) && <PageActions position="filters"><div className={styles.filterBar}>
+    {showFilters && <PageActions position="filters"><div className={styles.filterBar}>
       <TextInput
         aria-label={t("搜索模型名称、ID 或来源")}
         placeholder={t("搜索模型名称、ID 或来源")}
@@ -389,15 +392,16 @@ export function CursorSettingsPage() {
       {query && <Button size="small" onClick={() => setQuery("")}>{t("清除筛选")}</Button>}
     </div></PageActions>}
     <PageActions>
+      <button type="button" className={controls.iconButton} aria-label={t("搜索模型名称、ID 或来源")} aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}><Icon icon={searchIcon} /></button>
       <ActionMenu iconOnly label={t("更多")} disabled={cursorBusy} items={[
         { id: "group-provider", label: t("按来源分组"), checked: grouping === "provider", onSelect: () => setGrouping("provider") },
         { id: "group-type", label: t("按协议分组"), checked: grouping === "type", onSelect: () => setGrouping("type") },
         { id: "group-flat", label: t("平铺与排序"), checked: grouping === "flat", onSelect: () => setGrouping("flat") },
         { id: "accounts", label: t("连接账号"), onSelect: () => navigate("/providers") },
       ]} />
-      <Button variant="primary" disabled={cursorBusy} onClick={openNew}><Icon icon={addIcon} size="1.1em" />{t("添加模型")}</Button>
+      <Button variant="primary" disabled={cursorBusy} onClick={openNew}><Icon icon={plusIcon} size="1.1em" />{t("添加")}</Button>
     </PageActions>
-    <PageContent title={t("模型管理")} sections={[
+    <PageContent title={t("模型")} sections={[
       { key: "cursor-settings", estimatedHeight: estimatedModelHeight, content: list },
     ]} />
     <Modal

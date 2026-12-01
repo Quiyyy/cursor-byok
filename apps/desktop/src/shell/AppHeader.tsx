@@ -1,5 +1,5 @@
-import appIcon from "../../src-tauri/icons/icon.svg";
 import type { DesktopPlatform } from "../shared/native/platform";
+import archIconUrl from "../../src-tauri/icons/icon-small.svg?no-inline";
 import { WindowControls } from "./WindowControls";
 import { MacTrafficLights } from "./MacTrafficLights";
 import styles from "./AppHeader.module.scss";
@@ -16,10 +16,13 @@ export function AppHeader({ platform, nativeDesktop }: AppHeaderProps) {
     <div className={styles.dragLayer} data-tauri-drag-region aria-hidden="true" />
     <div className={styles.uiLayer}>
       {showMacTrafficLights && <MacTrafficLights />}
-      <div className={styles.identity} aria-label="Cursor BYOK">
-        <img src={appIcon} alt="" />
-        <span>Cursor BYOK</span>
-      </div>
+      {platform !== "macos" && <span className={styles.identity}>
+        <svg className={styles.mark} viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+          <use href={`${archIconUrl}#arch`} />
+        </svg>
+        Cursor BYOK
+        {document.documentElement.dataset.demo && <span className={styles.demo}>{t("演示模式")}</span>}
+      </span>}
       {showNativeUi && <WindowControls />}
     </div>
   </header>;

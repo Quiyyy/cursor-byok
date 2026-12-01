@@ -1,59 +1,72 @@
 @use "../../styles/typography" as type;
 
-.page {
-  display: grid;
-  gap: 20px;
+// The section nav stays fixed beside the scroll viewport; the content column reserves its width with margin-left.
+.root {
+  --settings-nav-width: 150px;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
 }
 
-.group {
-  display: grid;
-  gap: 12px;
-
-  &[hidden] { display: none; }
+.nav {
+  position: absolute;
+  z-index: 22;
+  top: var(--app-content-top);
+  // Align item text (not the hover background) with the page title.
+  left: calc(max(var(--app-page-padding), calc((100% - var(--app-page-max-width)) / 2)) - 9px);
+  width: var(--settings-nav-width);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
-.groupTitle {
-  margin: 0;
-  color: var(--vscode-descriptionForeground);
-  font-size: type.$font-size-xs;
-  font-weight: 600;
-}
-
-.categoryTabs {
+.navItem {
+  height: 30px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  gap: 8px;
+  padding: 0 9px;
+  color: var(--vscode-descriptionForeground);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: var(--oa-control-radius);
+  font-size: type.$font-size-base;
 
-  &::-webkit-scrollbar {
-    display: none;
+  &:hover {
+    color: var(--vscode-foreground);
+    background: var(--vscode-list-hoverBackground);
   }
 
-  button {
-    height: 30px;
-    padding: 0 10px;
-    color: var(--vscode-descriptionForeground);
-    background: var(--vscode-editorWidget-background);
-    border: 1px solid var(--vscode-sideBar-border);
-    border-radius: 99px;
-    font-size: type.$font-size-xs;
-    white-space: nowrap;
-
-    &:hover {
-      color: var(--vscode-foreground);
-      background: var(--vscode-list-hoverBackground);
-    }
-
-    &[aria-pressed="true"] {
-      color: var(--vscode-list-activeSelectionForeground);
-      background: var(--vscode-list-activeSelectionBackground);
-      border-color: transparent;
-      font-weight: 500;
-    }
+  &[aria-current="page"] {
+    color: var(--vscode-list-activeSelectionForeground);
+    background: var(--vscode-list-activeSelectionBackground);
   }
 }
 
+.dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  margin-left: auto;
+  background: var(--oa-accent);
+  border-radius: 50%;
+}
+
+.column {
+  max-width: 640px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  margin-left: calc(var(--settings-nav-width) + 10px);
+}
+
+.group { display: grid; gap: 22px; &[hidden] { display: none; } }
 .settingRow {
   display: flex;
   align-items: center;
@@ -61,10 +74,12 @@
   gap: 20px;
   padding: 16px;
 
-  div {
+  > div:not(.themeActions) {
     display: grid;
     gap: 5px;
   }
+
+  & + & { border-top: 1px solid var(--vscode-sideBar-border); }
 
   small {
     color: var(--vscode-descriptionForeground);
@@ -108,30 +123,6 @@
     color: var(--vscode-descriptionForeground);
     font-size: type.$font-size-xs;
   }
-}
-
-.themeActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 14px;
-
-  button {
-    min-height: 30px;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 0 11px;
-    color: var(--vscode-foreground);
-    background: var(--vscode-input-background);
-    border: 1px solid var(--vscode-input-border);
-    border-radius: 5px;
-  }
-}
-
-.languageControl {
-  width: 180px;
-  flex: 0 0 auto;
 }
 
 .portSettings {
@@ -189,6 +180,7 @@
 
 }
 
-.themeActions .selected {
-  border-color: var(--vscode-focusBorder);
-}
+
+
+
+@container (max-width: 660px) { .root { --settings-nav-width: 85px; } }

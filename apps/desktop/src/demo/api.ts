@@ -1,5 +1,7 @@
 import type {
   CallDetail,
+  CommitSettings,
+  TokenPricingSettings,
   CursorHarnessStatus,
   CursorUpdateStatus,
   ExternalApiSettings,
@@ -17,6 +19,12 @@ import { demoPlugins } from "./plugins";
 
 const API_ROOT = "/__byok-api__/api";
 const FIXED_NOW = Date.now();
+const DAY_MS = 86_400_000;
+// Each pair marks a work period, in UTC days before the demo was opened.
+const DEMO_WORK_PERIODS = [[0, 32], [58, 76], [118, 144], [202, 213], [280, 295]] as const;
+const DEMO_DAILY_LOAD = [0.55, 0.22, 0, 0.84, 0.41, 0.15, 0, 1, 0.3, 0, 0.68, 0.19, 0.4];
+let commitSettings: CommitSettings = { model_id: "", prompt: "", prompt_locale: "zh-CN" };
+let pricing: TokenPricingSettings = { input_per_million: 5, output_per_million: 25, cache_read_per_million: 0.5, cache_write_per_million: 6.25 };
 const modelSettings: Record<string, Pick<ModelSettings, "context_window_tokens">> = {};
 
 function demoModelSettings(id: string): ModelSettings {
@@ -99,7 +107,7 @@ let harnessStatus: CursorHarnessStatus = {
 };
 
 let detailed = true;
-let portSettings = { proxy_port: 0, service_port: 0 };
+let portSettings = { proxy_port: 54321, service_port: Number(window.location.port) || (window.location.protocol === "https:" ? 443 : 80) };
 let externalApiSettings: ExternalApiSettings = { enabled: false, api_key: "" };
 let proxySettings: ProxySettings = {
   mode: "default",
@@ -179,7 +187,15 @@ export function installDemoApi() {
     }
     if (path.startsWith("/plugins/") && path.endsWith("/refresh")) return empty();
     if (path.startsWith("/plugins/") && path.endsWith("/sync")) return json({ models: demoPlugins.find((plugin) => plugin.id === decodeURIComponent(path.split("/")[2]))?.providers[0].models.length ?? 0 });
-    if (path === "/settings/pricing") return json({ input_per_million: 5, output_per_million: 25, cache_read_per_million: 0.5, cache_write_per_million: 6.25 });
+    if (path === "/settings/pricing") {
+      if (method === "PUT") pricing = body as TokenPricingSettings;
+      return json(pricing);
+    }
+    if (path === "/settings/commit") {
+      if (method === "PUT") commitSettings = body as CommitSettings;
+      const default_prompt = commitSettings.prompt_locale === "zh-CN" ? "根据变更生成简明的提交信息。" : "Write a concise commit message for these changes.";
+      return json({ ...commitSettings, default_prompt });
+    }
     if (path === "/overview") return json(createOverview(url.searchParams));
     if (path === "/llm-calls") return json(calls);
     if (path.startsWith("/llm-calls/")) return json(createCallDetail(path.slice("/llm-calls/".length)));
@@ -238,7 +254,7 @@ export function installDemoApi() {
       const target = (body as { url?: string } | null)?.url;
       if (target) {
         const next = new URL(target, window.location.href);
-        if (next.origin === window.location.origin && next.hash) window.location.hash = next.hash;
+        if (next.origin === window.location.origin && next.hash) window.open(next.href, "_blank", "noopener");
       }
       return empty();
     }
@@ -307,13 +323,15 @@ function createOverview(params: URLSearchParams): Overview {
     cacheWrite: sum.cacheWrite + bucket.cache_write_tokens,
     output: sum.output + bucket.output_tokens,
   }), { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 });
-  const llmCalls = Math.max(12, Math.round(count * 5.4));
+  const activeBuckets = series.filter((bucket) => bucket.input_tokens > 0).length;
+  const llmCalls = Math.round(activeBuckets * 5.4);
+  const failedCalls = Math.ceil(llmCalls * 0.008);
 
   return {
     metrics: {
       llm_calls: llmCalls,
-      successful_calls: llmCalls - Math.max(1, Math.floor(llmCalls * 0.008)),
-      failed_calls: Math.max(1, Math.floor(llmCalls * 0.008)),
+      successful_calls: llmCalls - failedCalls,
+      failed_calls: failedCalls,
       token_usage: totals.input + totals.cacheRead + totals.cacheWrite + totals.output,
       prompt_tokens: totals.input + totals.cacheRead + totals.cacheWrite,
       input_tokens: totals.input,
@@ -327,10 +345,16 @@ function createOverview(params: URLSearchParams): Overview {
 }
 
 function createSeries(count: number, step: number, end: number): OverviewTokenUsageBucket[] {
+  const lastBucket = Math.floor((end - 1) / step) * step;
+  const today = Math.floor(FIXED_NOW / DAY_MS);
   return Array.from({ length: count }, (_, index) => {
-    const wave = 0.72 + ((index * 17) % 31) / 50;
+    const bucketStart = lastBucket - (count - index - 1) * step;
+    const daysAgo = today - Math.floor(bucketStart / DAY_MS);
+    const worked = DEMO_WORK_PERIODS.some(([first, last]) => daysAgo >= first && daysAgo <= last);
+    const dailyLoad = worked ? DEMO_DAILY_LOAD[daysAgo % DEMO_DAILY_LOAD.length] : 0;
+    const wave = step === DAY_MS ? dailyLoad : dailyLoad * (0.72 + (Math.floor(bucketStart / step) % 31) / 50);
     return {
-      bucket_start_ms: end - (count - index) * step,
+      bucket_start_ms: bucketStart,
       // input : cache_read = 1 : 99，使默认口径缓存命中率恰为 99%
       input_tokens: Math.round(800 * wave),
       cache_read_tokens: Math.round(79_200 * wave),

@@ -1,8 +1,11 @@
 import type { PluginDescriptor } from "../shared/api";
+import codexIcon from "../../../../server/plugins/build-in/codex-auth/assets/codex.svg";
+import grokIcon from "../../../../server/plugins/build-in/grok-auth/assets/grok.svg";
+import googleIcon from "../../../../server/plugins/build-in/antigravity-auth/assets/antigravity.svg";
 
-const provider = (id: string, name: string, modelIds: string[], invalid = false): PluginDescriptor => ({
+const provider = (id: string, name: string, icon: string, modelIds: string[], invalid = false): PluginDescriptor => ({
   id, name, version: "demo", author: "Demo",
-  icon: `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" rx="10" fill="#e5f3ef"/><text x="20" y="26" text-anchor="middle" font-family="sans-serif" font-size="16" fill="#087e70">${name.slice(0, 1)}</text></svg>`)}`,
+  icon,
   providers: [{
     id: "models", pluginId: id, displayName: name, description: null, providerType: "openai-responses",
     resourceType: "account", hasModels: true, configured: true,
@@ -23,7 +26,7 @@ const provider = (id: string, name: string, modelIds: string[], invalid = false)
 });
 
 export const demoPlugins = [
-  provider("demo.codex", "Codex", ["GPT-6.1-Sol", "GPT-6-Astra", "GPT-6-Luna"]),
-  provider("demo.grok", "Grok", ["Grok 4.7", "Grok 4.6"], true),
-  provider("demo.google", "Google", ["Gemini Preview"]),
+  provider("demo.codex", "Codex", codexIcon, ["GPT-6.1-Sol", "GPT-6-Astra", "GPT-6-Luna"]),
+  provider("demo.grok", "Grok", grokIcon, ["Grok 4.7", "Grok 4.6"], true),
+  provider("demo.google", "Google", googleIcon, ["Gemini Preview"]),
 ];

@@ -3,12 +3,6 @@
 .error { color: var(--vscode-errorForeground); font-size: type.$font-size-xs; }
 .empty { display: grid; justify-items: center; gap: 12px; margin: 48px 0; color: var(--vscode-descriptionForeground); }
 
-.modelGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
-  gap: 12px;
-
-}
 .modelGroups {
   display: flex;
   flex-direction: column;
@@ -37,7 +31,7 @@
   gap: 8px;
   min-height: 36px;
   padding: 0 12px;
-  background: color-mix(in srgb, var(--vscode-sideBar-border) 14%, var(--vscode-editorWidget-background));
+  background: var(--oa-surface-subtle);
 }
 .groupSettings {
   display: flex;
@@ -88,10 +82,13 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 52px;
+  min-height: 48px;
   padding: 7px 12px;
   & + & { border-top: 1px solid color-mix(in srgb, var(--vscode-sideBar-border) 60%, transparent); }
-  &:hover, &:focus-within { background: color-mix(in srgb, var(--vscode-list-hoverBackground) 50%, transparent); }
+  &:hover, &:focus-within { background: var(--vscode-list-hoverBackground); }
+  @media (hover: hover) {
+    &:not(:hover):not(:focus-within) .editAction { opacity: 0; }
+  }
   .modelCardActions { min-width: 120px; flex-wrap: nowrap; justify-content: flex-start; }
 }
 .modelRowName {
@@ -131,69 +128,6 @@
   &:disabled { cursor: default; }
 }
 .editAction { width: 28px; height: 28px; padding: 0; }
-.modelCard {
-  position: relative;
-  padding: 16px;
-}
-.modelCardContent {
-  min-height: 120px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 12px;
-}
-.modelCardTop {
-  min-width: 0;
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-}
-.modelCardHeaderLeft {
-  min-width: 0;
-  flex: 1 1 auto;
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-}
-.modelCardName {
-  min-width: 0;
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-
-  .modelCardNameText,
-  .modelCardModelId {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .modelCardNameText {
-    color: var(--vscode-foreground);
-    font-size: type.$font-size-base;
-  }
-  .modelCardModelId {
-    color: var(--vscode-descriptionForeground);
-    font-size: type.$font-size-2xs;
-  }
-}
-.modelTypeBadge {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 7px;
-  color: var(--vscode-foreground);
-  border: 1px solid var(--vscode-sideBar-border);
-  border-radius: 999px;
-  font-size: type.$font-size-2xs;
-}
-.modelCardTest {
-  min-height: 31px;
-  display: flex;
-  align-items: center;
-}
 .modelCardActions {
   display: flex;
   flex-wrap: wrap;

@@ -5,7 +5,7 @@ installDemoApi();
 const params = new URLSearchParams(window.location.search);
 const requestedLocale = params.get("locale");
 const locale = requestedLocale === "en-US" || requestedLocale === "pt-BR" ? requestedLocale : "zh-CN";
-const theme = params.get("theme") === "default-light" ? "default-light" : "default-dark";
+const theme = params.get("theme") === "default-dark" ? "default-dark" : "default-light";
 
 document.documentElement.dataset.platform = params.get("platform") === "windows" ? "windows" : "macos";
 document.documentElement.dataset.demo = "true";

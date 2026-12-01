@@ -108,7 +108,7 @@ export function CursorTakeover() {
   return <>
     <div className={styles.control} data-degraded={degraded || undefined}>
       <div className={styles.labelGroup}>
-        <label htmlFor={switchId} aria-live="polite">{progress ?? t("Cursor 接管")}</label>
+        <label htmlFor={switchId} aria-live="polite">{progress ?? "Cursor"}</label>
         {degraded && <TooltipTrigger label={t("查看接入诊断")}>
           <button
             type="button"

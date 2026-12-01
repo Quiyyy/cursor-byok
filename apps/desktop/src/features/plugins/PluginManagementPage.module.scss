@@ -3,7 +3,8 @@
 .pluginCard {
   --account-warning: var(--vscode-errorForeground);
   min-width: 0;
-  min-height: 76px;
+  min-height: 58px;
+  & + & { border-top: 1px solid var(--vscode-sideBar-border); }
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -27,10 +28,12 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-
-  border-radius: 10px;
+  width: 30px;
+  height: 30px;
+  padding: 4px;
+  object-fit: contain;
+  background: var(--oa-surface-subtle);
+  border-radius: 50%;
 
 }
 

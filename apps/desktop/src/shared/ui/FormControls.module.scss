@@ -32,12 +32,13 @@
   color: var(--vscode-input-foreground);
   background: var(--vscode-input-background);
   border: 1px solid var(--vscode-input-border, transparent);
-  border-radius: 5px;
+  border-radius: var(--oa-control-radius);
   outline: none;
   font: inherit;
 
   &:focus {
     border-color: var(--vscode-focusBorder);
+    box-shadow: 0 0 0 3px var(--oa-accent-soft);
   }
   &:disabled {
     opacity: 0.6;
@@ -45,8 +46,8 @@
 }
 
 .input {
-  height: 34px;
-  padding: 0 10px;
+  height: 32px;
+  padding: 0 11px;
 
   &[type="number"] {
     appearance: textfield;
@@ -73,7 +74,7 @@
   top: 0;
   right: 0;
   width: 30px;
-  height: 34px;
+  height: 32px;
   display: grid;
   place-items: center;
   padding: 0;

@@ -6,9 +6,10 @@
 
 | 路径 | 用途 | 更新方式 |
 | --- | --- | --- |
-| `apps/desktop/src-tauri/icons/icon.svg` | Cursor BYOK 应用图标源文件 | 修改此文件后重新生成平台图标 |
+| `apps/desktop/src-tauri/icons/icon.svg` | 拱门标准稿，供 README 和平台图标使用 | 修改后重新生成标准尺寸资产 |
+| `apps/desktop/src-tauri/icons/icon-small.svg` | 放大线条的小尺寸稿，供非 macOS 标题栏、托盘和 Windows 小图标使用 | 与标准稿同步配色和轮廓 |
 | `apps/desktop/src-tauri/icons/*.png`、`*.ico`、`*.icns` | 窗口、托盘与安装包图标 | 由 Tauri icon 工具生成 |
-| `images/*-zh.png`、`images/*-en.png` | 概览、模型和账号页截图 | 从当前前端演示模式重新截图 |
+| `images/*-zh.png`、`images/*-en.png` | 概览、模型和插件页截图 | 从当前前端演示模式重新截图 |
 | `apps/desktop/src/shared/assets/icons/` | Cursor 产品识别图形 | 仅用于识别对应产品 |
 | `apps/desktop/src/shared/assets/provider-icons/` | 服务商品牌标识 | 保持对应服务含义，不作为项目品牌使用 |
 | `server/plugins/build-in/*/assets/` | 内置账号插件图标 | 随对应插件更新 |
@@ -20,21 +21,15 @@
 
 ## 应用图标
 
-从仓库根目录执行：
+瓷白底色为 `#F6F5F0`，拱线为 `#2A3C54`，门扇为 `#5278AB`，外框为 `#C3C8CA`。浅色和深色主题共用同一套图标。Windows 和 Linux 标题栏引用小尺寸稿中的 `#arch` 线标，以 21 px 搭配名称并对齐导航。拱线跟随次要文字颜色，门扇在深色主题下使用较亮的靛蓝。托盘使用带瓷白底板的 32 px PNG。
+
+在仓库根目录运行以下命令，使用桌面项目已安装的 Tauri CLI 生成平台图标。
 
 ```sh
-npm --prefix apps/desktop run tauri -- icon src-tauri/icons/icon.svg --output ../../target/icon-build/default
-npm --prefix apps/desktop run tauri -- icon src-tauri/icons/icon.svg --output ../../target/icon-build/linux --png 32 --png 128 --png 256 --png 512
+node apps/desktop/scripts/generate-icons.mjs
 ```
 
-命令在 `apps/desktop` 下执行，先输出到忽略的 `target/` 目录。将以下产物复制到 `apps/desktop/src-tauri/icons/`：
-
-| 生成目录 | 需要保留的文件 |
-| --- | --- |
-| `target/icon-build/default/` | `32x32.png`、`128x128.png`、`128x128@2x.png`、`icon.ico`、`icon.icns`，保持文件名 |
-| `target/icon-build/linux/` | 四个尺寸的 PNG，分别命名为 `linux-32x32.png`、`linux-128x128.png`、`linux-256x256.png`、`linux-512x512.png` |
-
-正式打包使用 `tauri.conf.json` 引用的 Linux PNG、ICO、ICNS。修改后检查小尺寸可辨识性和各平台文件引用；生成工具额外输出的移动端图标不属于当前桌面资产清单。
+脚本将中间产物写入 `target/icon-build/`。Windows ICO 的 16、24、32、48 和 64 px 图层使用小尺寸稿，以提高浅色任务栏上的辨识度。桌面宿主在主窗口显示前设置大图标，供 Windows 创建任务栏按钮时使用。较大的 ICO 图层、ICNS 与 128 px 以上的 PNG 使用标准稿。32 px 托盘和 Linux 图标使用小尺寸稿。
 
 ## README 截图
 
@@ -53,7 +48,9 @@ http://127.0.0.1:1422/product-demo/demo/index.html?locale=zh-CN&theme=default-li
 http://127.0.0.1:1422/product-demo/demo/index.html?locale=zh-CN&theme=default-light&platform=windows#/providers
 ```
 
-文件名对应 `overview`、`models`、`accounts` 和语言后缀。保留“演示模式”标识；截图不得包含真实账号、密钥、个人路径、浏览器工具栏或其他应用内容。等图表、字体加载和动画结束后再截取，不通过图片编辑隐藏界面缺陷。
+文件名对应 `overview`、`models`、`accounts` 和语言后缀。概览演示数据包含几段集中使用期和间隔的空闲日，柱状图和年度热力图按同一份每日用量着色。保留灰色的无活动日期，让读者能分辨活动的时间和强度。
+
+保留标题栏的“演示模式”标识和插件原色，侧栏选中项使用中性色。截图不得包含真实账号、密钥、个人路径、浏览器工具栏或其他应用内容。等图表、字体加载和动画结束后再截取，不通过图片编辑隐藏界面缺陷。
 
 ## 发布资产
 

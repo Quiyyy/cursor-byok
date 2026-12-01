@@ -35,7 +35,7 @@ test("enabling an account model exposes its context control without reloading", 
   await expect.poll(() => enabled).toBe(true);
   await expect(dialog.getByRole("button", { name: "保存模型选择", exact: true })).toBeDisabled();
   await dialog.getByRole("button", { name: "关闭", exact: true }).last().click();
-  await page.getByRole("link", { name: "模型管理", exact: true }).click();
+  await page.getByRole("link", { name: "模型", exact: true }).click();
   await expect(page.getByText("Gemini fixture", { exact: true })).toBeVisible();
   const controls = page.getByRole("button", { name: "上下文窗口", exact: true });
   await expect(controls).toHaveCount(2);

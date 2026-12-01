@@ -3,6 +3,8 @@ import { init, Rect, type ElementEvent } from "zrender";
 import type { Locale } from "../../../i18n/runtime";
 import { useI18n } from "../../../i18n/store";
 import { useTooltip, type TooltipAnchor } from "../../../shared/ui/Tooltip";
+import { ChartSection } from "./ChartSection";
+import { useCssVariables } from "./useCssVariables";
 import styles from "./ContributionCalendarChart.module.scss";
 
 export type ContributionDay = {
@@ -34,17 +36,12 @@ type AxisLabel = {
   left: number;
 };
 
-const levelColors = [
-  "rgba(139, 148, 158, 0.20)",
-  "#9be9a8",
-  "#40c463",
-  "#30a14e",
-  "#216e39",
-];
+const HEAT_VARIABLES = ["--oa-heat-0", "--oa-heat-1", "--oa-heat-2", "--oa-heat-3", "--oa-heat-4"] as const;
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 const CALENDAR_CONFIG = {
-  cellAspectRatio: 0.9,
+  cellAspectRatio: 1,
   cellGap: 3,
+  cellRadius: 2,
   resizeTransitionMs: 180,
   rowCount: 7,
   axisLabelGap: 8,
@@ -94,12 +91,16 @@ export function ContributionCalendarChart({ data }: ContributionCalendarChartPro
   const scrollerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const layoutRef = useRef<ReturnType<typeof buildCalendarLayout>>(null);
+  const colorsRef = useRef<string[] | null>(null);
   const scheduleDrawRef = useRef<() => void>(() => undefined);
   const { show: showTooltip, hide: hideTooltip } = useTooltip();
   const [axisLabels, setAxisLabels] = useState<AxisLabel[]>([]);
+  const heat = useCssVariables(HEAT_VARIABLES);
   const layout = useMemo(() => buildCalendarLayout(data, locale), [data, locale]);
   const tokenFormatter = useMemo(() => new Intl.NumberFormat(locale), [locale]);
+  const colors = useMemo(() => heat ? HEAT_VARIABLES.map((name) => heat[name]) : null, [heat]);
   layoutRef.current = layout;
+  colorsRef.current = colors;
 
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
@@ -110,8 +111,7 @@ export function ContributionCalendarChart({ data }: ContributionCalendarChartPro
       renderer: "canvas",
       width: 1,
       height: 1,
-      // The calendar changes both canvas size and every cell during a window resize.
-      // A full repaint avoids retaining stale dirty rectangles after maximizing.
+      // Resizing moves every cell. Repaint the whole calendar when its size or palette changes.
       useDirtyRect: false,
     });
 
@@ -142,11 +142,13 @@ export function ContributionCalendarChart({ data }: ContributionCalendarChartPro
     let lastAvailableWidth = -1;
     let lastCanvasHeight = -1;
     let lastLayout: typeof layout = null;
+    let lastColors: string[] | null = null;
     const draw = () => {
       const currentLayout = layoutRef.current;
-      if (!currentLayout) return;
+      const currentColors = colorsRef.current;
+      if (!currentLayout || !currentColors) return;
       const availableWidth = Math.floor(scroller.getBoundingClientRect().width);
-      if (availableWidth <= 0 || (availableWidth === lastAvailableWidth && currentLayout === lastLayout)) return;
+      if (availableWidth <= 0 || (availableWidth === lastAvailableWidth && currentLayout === lastLayout && currentColors === lastColors)) return;
       const gapsWidth = (currentLayout.columnCount - 1) * CALENDAR_CONFIG.cellGap;
       const cellWidth = Math.max(0, (availableWidth - gapsWidth) / currentLayout.columnCount);
       const cellHeight = cellWidth / CALENDAR_CONFIG.cellAspectRatio;
@@ -174,6 +176,7 @@ export function ContributionCalendarChart({ data }: ContributionCalendarChartPro
         lastCanvasHeight = height;
       }
       lastLayout = currentLayout;
+      lastColors = currentColors;
 
       const currentDates = new Set(currentLayout.cells.map((cell) => cell.date));
       for (const [date, rect] of cellRects) {
@@ -190,7 +193,7 @@ export function ContributionCalendarChart({ data }: ContributionCalendarChartPro
           y,
           width: cellWidth,
           height: cellHeight,
-          r: Math.min(3, Math.min(cellWidth, cellHeight) / 4),
+          r: Math.min(CALENDAR_CONFIG.cellRadius, Math.min(cellWidth, cellHeight) / 4),
         };
         const extra = {
           ...cell,
@@ -200,28 +203,20 @@ export function ContributionCalendarChart({ data }: ContributionCalendarChartPro
           width: cellWidth,
           height: cellHeight,
         } satisfies CellExtra;
+        const fill = currentColors[cell.level];
         const current = cellRects.get(cell.date);
 
         if (current) {
           current.extra = extra;
           current.stopAnimation();
           current.animateTo(
-            { shape, style: { fill: levelColors[cell.level] } },
+            { shape, style: { fill } },
             { duration: CALENDAR_CONFIG.resizeTransitionMs, easing: "cubicOut" },
           );
           continue;
         }
 
-        const rect = new Rect({
-          shape,
-          style: {
-            fill: levelColors[cell.level],
-            stroke: "rgba(139, 148, 158, 0.10)",
-            lineWidth: 1,
-          },
-          cursor: "default",
-          extra,
-        });
+        const rect = new Rect({ shape, style: { fill }, cursor: "default", extra });
         cellRects.set(cell.date, rect);
         chart.add(rect);
       }
@@ -242,27 +237,23 @@ export function ContributionCalendarChart({ data }: ContributionCalendarChartPro
       scheduleDrawRef.current = () => undefined;
       chart.dispose();
     };
-  }, [layout !== null]);
+  }, []);
 
   useLayoutEffect(() => {
     scheduleDrawRef.current();
-  }, [layout]);
+  }, [layout, colors]);
 
-  if (!layout) return null;
-
-  return (
-    <section className={styles.root} aria-label={t("过去一年的 Token 用量")}>
-      <div ref={scrollerRef} className={styles.scroller}>
-        <div
-          ref={canvasRef}
-          className={styles.canvas}
-          role="img"
-          aria-label={t("过去一年的 Token 用量日历")}
-        />
-        <div className={styles.axis} aria-hidden="true">
-          {axisLabels.map((label) => <span key={label.key} style={{ left: label.left }}>{label.text}</span>)}
-        </div>
+  return <ChartSection title={t("活跃度")}>
+    <div ref={scrollerRef} className={styles.scroller}>
+      <div
+        ref={canvasRef}
+        className={styles.canvas}
+        role="img"
+        aria-label={t("过去一年的 Token 用量日历")}
+      />
+      <div className={styles.axis} aria-hidden="true">
+        {axisLabels.map((label) => <span key={label.key} style={{ left: label.left }}>{label.text}</span>)}
       </div>
-    </section>
-  );
+    </div>
+  </ChartSection>;
 }
