@@ -80,13 +80,14 @@ async function route(turn, loadNative, getPrivacyMode, createWebSearch, configPa
   const selectedEffort = options.requestedModel?.parameters?.find(p => p.id === 'reasoning')?.value;
   const advertisedEffort = model.reasoningEfforts?.includes(selectedEffort) ? selectedEffort : undefined;
   const parameters = options.requestedModel?.parameters;
-  const selectedSpeed = parameters?.find(p => p.id === 'speed') ?? parameters?.find(p => p.id === 'fast');
+  const selectedSpeed = parameters?.find(p => p.id === 'service_tier')
+    ?? parameters?.find(p => p.id === 'speed') ?? parameters?.find(p => p.id === 'fast');
   let fast;
   if (selectedSpeed?.value === 'ultrafast') {
     if (!model.serviceTiers?.includes('ultrafast')) throw Error('Ultrafast is unavailable for this account and model');
     fast = 'ultrafast';
   } else if (selectedSpeed) {
-    const enabled = selectedSpeed.value === 'true' || selectedSpeed.value === 'fast';
+    const enabled = ['priority','fast','true'].includes(selectedSpeed.value);
     if (enabled && Array.isArray(model.serviceTiers) && !model.supportsFast) throw Error('Fast is unavailable for this account and model');
     if (model.supportsFast || model.serviceTiers?.length) fast = String(enabled);
   }

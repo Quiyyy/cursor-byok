@@ -12,7 +12,7 @@ export function catalogEntry(entry, model) {
   if (!value.variants.length) value.variants.push({parameterValues:[],displayName:value.clientDisplayName,isDefaultNonMaxConfig:true,isDefaultMaxConfig:true});
   const scopedSpeed = Array.isArray(model.serviceTiers);
   if (scopedSpeed) {
-    const isSpeed = p => p.id === 'fast' || p.id === 'speed';
+    const isSpeed = p => p.id === 'fast' || p.id === 'speed' || p.id === 'service_tier';
     value.parameterDefinitions = value.parameterDefinitions.filter(p => !isSpeed(p));
     const bases = new Map();
     for (const variant of value.variants) {
@@ -56,15 +56,17 @@ export function catalogEntry(entry, model) {
     value.supportsThinking = true;
   }
   if (scopedSpeed) {
-    const values = [{value:'standard', displayName:'Standard'}];
-    if (model.serviceTiers.includes('priority')) values.push({value:'fast',displayName:'Fast'});
+    // Workbench treats "speed" and "fast" as binary controls when resolving a click.
+    // Use the provider's service_tier enum so all advertised values survive reselection.
+    const values = [{value:'default', displayName:'Standard'}];
+    if (model.serviceTiers.includes('priority')) values.push({value:'priority',displayName:'Fast'});
     if (model.serviceTiers.includes('ultrafast')) values.push({value:'ultrafast',displayName:'Ultrafast'});
     if (values.length > 1) {
-      value.parameterDefinitions.push({id:'speed',name:'Speed',parameterType:{enumParameter:{values}}});
+      value.parameterDefinitions.push({id:'service_tier',name:'Speed',parameterType:{enumParameter:{values}}});
       value.variants = value.variants.flatMap(base => values.map(speed => {
-        const standard = speed.value === 'standard';
+        const standard = speed.value === 'default';
         const suffix = standard ? '' : ' ' + speed.displayName;
-        return {...base, parameterValues:[...(base.parameterValues ?? []),{id:'speed',value:speed.value}],
+        return {...base, parameterValues:[...(base.parameterValues ?? []),{id:'service_tier',value:speed.value}],
           displayName:(base.displayName ?? value.clientDisplayName) + suffix,
           displayNameOutsidePicker:(base.displayNameOutsidePicker ?? base.displayName ?? value.clientDisplayName) + suffix,
           isDefaultNonMaxConfig:!!base.isDefaultNonMaxConfig && standard,
