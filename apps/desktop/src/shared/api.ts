@@ -93,6 +93,7 @@ export interface CursorHarnessStatus {
 }
 
 export type CursorUpdatePhase = "idle" | "up_to_date" | "checking" | "downloading" | "verifying" | "extracting" | "validating" | "ready" | "closing" | "installing" | "patching" | "starting" | "complete" | "failed";
+export type CursorUpdateUnsupportedKind = "platform" | "not_found" | "edition" | "architecture" | "invalid";
 export interface CursorUpdateCandidate {
   id: string;
   version: string;
@@ -102,6 +103,7 @@ export interface CursorUpdateCandidate {
 
 export interface CursorUpdateStatus {
   supported: boolean;
+  unsupported_kind?: CursorUpdateUnsupportedKind | null;
   unsupported_reason: string | null;
   enabled: boolean;
   current_version: string | null;

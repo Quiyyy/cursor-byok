@@ -42,6 +42,15 @@ pub enum Phase {
     Complete,
     Failed,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnsupportedKind {
+    Platform,
+    NotFound,
+    Edition,
+    Architecture,
+    Invalid,
+}
 #[derive(Clone, Debug, Serialize)]
 pub struct Candidate {
     pub id: String,
@@ -52,6 +61,7 @@ pub struct Candidate {
 #[derive(Clone, Debug, Serialize)]
 pub struct Status {
     pub supported: bool,
+    pub unsupported_kind: Option<UnsupportedKind>,
     pub unsupported_reason: Option<String>,
     pub enabled: bool,
     pub current_version: Option<String>,
@@ -221,18 +231,27 @@ impl CursorHarness {
     pub async fn cursor_update_status(&self) -> Result<Status> {
         let saved = self.inner.store.cursor_update_settings().await?;
         let runtime = &self.inner.update;
-        let current = package::Product::read(self.inner.native.app_path());
+        let current = package::Product::inspect(self.inner.native.app_path());
         let progress = runtime.progress.read();
         let busy = runtime.gate.try_lock().is_err();
         let supported = windows::supported() && (current.is_ok() || busy);
-        let reason = if !windows::supported() {
-            Some("Cursor update management supports Windows x64 only".into())
+        let (unsupported_kind, reason) = if !windows::supported() {
+            (
+                Some(UnsupportedKind::Platform),
+                Some("Cursor update management supports Windows x64 only".into()),
+            )
+        } else if busy {
+            (None, None)
         } else {
-            current.as_ref().err().map(ToString::to_string)
+            match &current {
+                Ok(_) => (None, None),
+                Err(issue) => (Some(issue.kind), Some(issue.message.clone())),
+            }
         };
         let settings_conflict = saved.enabled && ensure_management_settings().is_err();
         Ok(Status {
             supported,
+            unsupported_kind,
             unsupported_reason: reason,
             enabled: saved.enabled,
             current_version: current.as_ref().ok().map(|p| p.version.clone()),

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { CursorUpdateCandidate, CursorUpdatePhase } from "../../shared/api";
+import type { CursorUpdateCandidate, CursorUpdatePhase, CursorUpdateUnsupportedKind } from "../../shared/api";
 import { capabilityNotices } from "../cursor/capabilities";
 import { cursorUpdateStore, useCursorUpdateStore } from "../cursor/updateState";
 import { Button } from "../../shared/ui/Button";
@@ -7,6 +7,16 @@ import { ConfirmDialog } from "../../shared/ui/ConfirmDialog";
 import { Switch } from "../../shared/ui/Switch";
 import { TitledCard } from "../../shared/ui/TitledCard";
 import styles from "./CursorUpdateSettingsCard.module.scss";
+
+function unsupportedLabel(kind?: CursorUpdateUnsupportedKind | null) {
+  switch (kind) {
+    case "not_found": return t("未找到受支持的 Cursor 安装");
+    case "edition": return t("当前 Cursor 不是稳定渠道的用户安装版，暂不支持由 BYOK 管理更新。");
+    case "architecture": return t("当前 Cursor 不是 x64 架构安装，暂不支持由 BYOK 管理更新。");
+    case "invalid": return t("无法读取当前 Cursor 安装信息");
+    default: return t("目前仅支持 Windows x64 稳定渠道的用户安装版。");
+  }
+}
 
 function phaseLabel(phase: CursorUpdatePhase) {
   switch (phase) {
@@ -52,8 +62,9 @@ export function CursorUpdateSettingsCard() {
             {status.current_version && <span>{t("当前 Cursor 版本 {version}", { version: status.current_version })}</span>}
             {status.candidate && <small>{t("候选版本 {version}", { version: status.candidate.version })}</small>}
             {capabilityNotices(status.candidate?.capabilities).map(notice => <small key={notice}>{notice}</small>)}
-            <small role="status">{pending && !status.busy ? t("处理中…") : status.supported ? phaseLabel(status.phase) : t("目前仅支持 Windows x64 稳定渠道的用户安装版。")}</small>
-            {!status.supported && status.unsupported_reason && <small>{status.unsupported_reason}</small>}
+            {status.candidate && !status.enabled && <small>{t("开启上方的「由 BYOK 管理 Cursor 更新」后即可安装此更新。")}</small>}
+            <small role="status">{pending && !status.busy ? t("处理中…") : status.supported ? phaseLabel(status.phase) : unsupportedLabel(status.unsupported_kind)}</small>
+            {!status.supported && status.unsupported_reason && (status.unsupported_kind === "invalid" || !status.unsupported_kind) && <small>{status.unsupported_reason}</small>}
           </div>
           <div className={styles.actions}>
             {status.recovery_required
@@ -75,7 +86,7 @@ export function CursorUpdateSettingsCard() {
       {status?.recovery_required && <small>{t("检测到中断的更新。先恢复接管，再进行新的更新。")}</small>}
     </div>
     <ConfirmDialog open={confirmRecovery} title={t("恢复 Cursor 更新")} cancelLabel={t("取消")} confirmLabel={t("确认恢复")} busy={busy} onCancel={() => setConfirmRecovery(false)} onConfirm={() => { setConfirmRecovery(false); void cursorUpdateStore.recover(); }}>
-      <p>{t("将检查上次安装状态。尚未完成的安装会使用已验证安装包重试；已完成的安装只恢复接管并启动 Cursor。请先保存工作。")}</p>
+      <p>{t("将检查上次安装状态。尚未完成的安装会使用已检查的安装包重试；已完成的安装只恢复接管并启动 Cursor。请先保存工作。")}</p>
     </ConfirmDialog>
     <ConfirmDialog open={confirmManagement !== null} title={confirmManagement ? t("启用 Cursor 版本管理") : t("关闭 Cursor 版本管理")} cancelLabel={t("取消")} confirmLabel={t("确认并应用")} busy={busy} onCancel={() => setConfirmManagement(null)} onConfirm={() => {
       const enabled = confirmManagement; setConfirmManagement(null); if (enabled !== null) void cursorUpdateStore.configure(enabled);

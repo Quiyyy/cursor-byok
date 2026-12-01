@@ -31,15 +31,32 @@ test("takeover shows the pending operation until the server confirms the switch"
 });
 
 test("optional Cursor features can be unavailable while takeover stays enabled", async ({ page, app }) => {
-  await page.route("**/api/harness/cursor/status", route => route.fulfill({ json: {
-    ca: "ready", integration: "enabled", settings_applied: true,
-    capabilities: { defaultModel: false, webSearch: false },
-  } }));
+  let enabled = false;
+  const harness = () => ({
+    ca: "ready",
+    integration: enabled ? "enabled" : "disabled",
+    settings_applied: enabled,
+    capabilities: enabled ? { defaultModel: false, webSearch: false } : null,
+  });
+  await page.route("**/api/harness/cursor/status", route => route.fulfill({ json: harness() }));
+  await page.route("**/api/harness/cursor/enabled", route => {
+    enabled = route.request().postDataJSON().enabled;
+    return route.fulfill({ json: harness() });
+  });
   await page.goto(`${app.origin}/__byok-api__/#/models`);
-  await expect(page.getByRole("switch", { name: "Cursor 接管" })).toBeChecked();
-  await expect(page.getByText("Cursor · 手动选模", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "查看接入诊断" }).click();
-  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "设为默认", exact: true }).click();
+  await expect(page.getByRole("button", { name: "默认模型", exact: true })).toBeVisible();
+
+  const toggle = page.getByRole("switch", { name: "Cursor 接管" });
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await expect(page.getByText(/接管已就绪。如果当前窗口看不到 BYOK 模型，请保存工作后重启 Cursor。.*此版本无法自动应用默认模型/)).toBeVisible();
+  await expect(page.locator("[data-degraded]")).toHaveCount(0);
+  await expect(page.getByText("手动选模", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "默认 · 手动选模", exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "查看接入说明" }).click();
+  const dialog = page.getByRole("dialog", { name: "Cursor 接入说明" });
   await expect(dialog.getByText("正常生效")).toBeVisible();
   await expect(dialog.getByText("此版本无法自动应用默认模型。新建对话后，请先手动选择 BYOK 模型再发送。")).toBeVisible();
   await expect(dialog.getByText("此版本的 BYOK 搜索适配不可用。其他模型工具可继续使用。")).toBeVisible();

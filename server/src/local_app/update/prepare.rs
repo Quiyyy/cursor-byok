@@ -43,24 +43,43 @@ impl CursorHarness {
                 }
             }
         }
-        if installer.exists() {
-            tokio::fs::remove_file(&installer).await?;
-        }
-        runtime.phase(Phase::Downloading);
-        let sha256 = package::download(
-            &self.inner.store,
-            &release,
-            &installer,
-            &cancel,
-            |bytes, total| {
-                let mut p = runtime.progress.write();
-                p.bytes = bytes;
-                p.total = total;
-            },
-        )
-        .await?;
-        runtime.phase(Phase::Verifying);
-        tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),r=windows::verify(&runtime.root,&installer)=>r?};
+        let sha256 = if installer.exists() {
+            runtime.phase(Phase::Verifying);
+            let verified = tokio::select! {
+                _ = cancel.cancelled() => return Err(Error::Cancelled),
+                result = windows::verify(&runtime.root, &installer) => result,
+            };
+            match verified.and_then(|()| package::checksum(&installer)) {
+                Ok(hash) => Some(hash),
+                Err(_) => {
+                    tokio::fs::remove_file(&installer).await?;
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let sha256 = match sha256 {
+            Some(hash) => hash,
+            None => {
+                runtime.phase(Phase::Downloading);
+                let hash = package::download(
+                    &self.inner.store,
+                    &release,
+                    &installer,
+                    &cancel,
+                    |bytes, total| {
+                        let mut p = runtime.progress.write();
+                        p.bytes = bytes;
+                        p.total = total;
+                    },
+                )
+                .await?;
+                runtime.phase(Phase::Verifying);
+                tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),r=windows::verify(&runtime.root,&installer)=>r?};
+                hash
+            }
+        };
         let check = self
             .preflight_signed_package(&installer, &release, cancel.clone())
             .await?;

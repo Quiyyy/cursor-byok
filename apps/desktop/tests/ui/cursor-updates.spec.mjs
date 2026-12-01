@@ -3,22 +3,52 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const status = {
-  supported:true, unsupported_reason:null, enabled:true, current_version:"3.27.14", current_commit:"old",
+  supported:true, unsupported_kind:null, unsupported_reason:null, enabled:true, current_version:"3.27.14", current_commit:"old",
   phase:"idle", busy:false, can_cancel:false,
   downloaded_bytes:0, total_bytes:null, candidate:null, error:null, recovery_required:false,
 };
 
-test("an unsupported installation shows the server reason and disables update checks", async ({ page, app }) => {
+test("an unsupported installation shows a localized reason without repeating raw server errors", async ({ page, app }) => {
   const response = await app.api.get("/__byok-api__/api/cursor-update");
   expect(response.ok()).toBeTruthy();
-  const { supported, unsupported_reason } = await response.json();
+  const { supported, unsupported_kind, unsupported_reason } = await response.json();
   expect(supported).toBe(false);
   expect(unsupported_reason).toBeTruthy();
+  const expectedText = process.platform === "win32"
+    ? "未找到受支持的 Cursor 安装"
+    : "目前仅支持 Windows x64 稳定渠道的用户安装版。";
+  expect(unsupported_kind).toBe(process.platform === "win32" ? "not_found" : "platform");
 
   await page.goto(`${app.origin}/__byok-api__/#/settings`);
   await page.getByRole("button", { name: "集成", exact: true }).click();
-  await expect(page.getByText(unsupported_reason, { exact: true })).toBeVisible();
+  await expect(page.getByText(expectedText, { exact: true })).toBeVisible();
+  await expect(page.getByText(unsupported_reason, { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "检查更新", exact: true })).toBeDisabled();
+});
+
+test("invalid installation details and unmanaged ready candidates explain the next step", async ({ page, app }) => {
+  let current = {
+    ...status,
+    supported: false,
+    unsupported_kind: "invalid",
+    unsupported_reason: "Invalid Cursor product metadata: EOF while parsing",
+  };
+  await page.route("**/api/cursor-update", route => route.fulfill({ json: current }));
+  await page.goto(`${app.origin}/__byok-api__/#/settings`);
+  await page.getByRole("button", { name: "集成", exact: true }).click();
+  await expect(page.getByText("无法读取当前 Cursor 安装信息", { exact: true })).toBeVisible();
+  await expect(page.getByText(current.unsupported_reason, { exact: true })).toBeVisible();
+
+  current = {
+    ...status,
+    enabled: false,
+    phase: "ready",
+    candidate: { id: "unmanaged-candidate", version: "4.1.0", commit: "fixture-build", capabilities: { defaultModel: true, webSearch: true } },
+  };
+  await page.reload();
+  await page.getByRole("button", { name: "集成", exact: true }).click();
+  await expect(page.getByText("开启上方的「由 BYOK 管理 Cursor 更新」后即可安装此更新。", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "更新并重启 Cursor", exact: true })).toBeDisabled();
 });
 
 test("update checks distinguish an empty result from a failed preflight and allow retry", async ({ page, app }) => {

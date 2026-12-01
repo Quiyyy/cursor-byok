@@ -239,7 +239,7 @@ impl CursorHarness {
         }
         let needs_install = current.version == operation.old_version;
         if needs_install && !retry_install {
-            return Err(Error::Config("The interrupted Cursor installation has not completed; confirm recovery to retry the verified installer".into()));
+            return Err(Error::Config("The interrupted Cursor installation has not completed; confirm recovery to retry the checked installer".into()));
         }
         if !needs_install && current.commit != operation.prepared.check.commit {
             return Err(Error::Config(

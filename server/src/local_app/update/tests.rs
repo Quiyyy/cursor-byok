@@ -261,3 +261,70 @@ async fn failed_new_preflight_leaves_running_cursor_and_recovery_journal_intact(
     child.kill().await.unwrap();
     child.wait().await.unwrap();
 }
+
+#[test]
+fn product_inspection_classifies_unsupported_installations() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("cursor/resources/app");
+    assert_eq!(
+        package::Product::inspect(&app).unwrap_err().kind,
+        UnsupportedKind::NotFound
+    );
+
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(app.join("product.json"), "{broken").unwrap();
+    assert_eq!(
+        package::Product::inspect(&app).unwrap_err().kind,
+        UnsupportedKind::Invalid
+    );
+
+    std::fs::write(
+        app.join("product.json"),
+        serde_json::json!({
+            "nameShort": "Cursor", "target": "system", "quality": "stable",
+            "version": "3.32.24", "commit": "fixture"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        package::Product::inspect(&app).unwrap_err().kind,
+        UnsupportedKind::Edition
+    );
+
+    std::fs::write(
+        app.join("product.json"),
+        serde_json::json!({
+            "nameShort": "Cursor", "target": "user", "quality": "stable",
+            "version": "3.32.24", "commit": "fixture"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        package::Product::inspect(&app).unwrap_err().kind,
+        UnsupportedKind::NotFound
+    );
+
+    let executable = app.join("../../Cursor.exe");
+    std::fs::write(&executable, b"not-a-pe").unwrap();
+    assert_eq!(
+        package::Product::inspect(&app).unwrap_err().kind,
+        UnsupportedKind::Invalid
+    );
+
+    let mut arm64_pe = [0_u8; 70];
+    arm64_pe[..2].copy_from_slice(b"MZ");
+    arm64_pe[60..64].copy_from_slice(&64_u32.to_le_bytes());
+    arm64_pe[64..68].copy_from_slice(b"PE\0\0");
+    arm64_pe[68..70].copy_from_slice(&0xaa64_u16.to_le_bytes());
+    std::fs::write(&executable, arm64_pe).unwrap();
+    assert_eq!(
+        package::Product::inspect(&app).unwrap_err().kind,
+        UnsupportedKind::Architecture
+    );
+
+    arm64_pe[68..70].copy_from_slice(&0x8664_u16.to_le_bytes());
+    std::fs::write(&executable, arm64_pe).unwrap();
+    assert_eq!(package::Product::inspect(&app).unwrap().version, "3.32.24");
+}

@@ -201,7 +201,7 @@ export function installDemoApi() {
     if (path.startsWith("/llm-calls/")) return json(createCallDetail(path.slice("/llm-calls/".length)));
     if (path === "/harness/cursor/status") return json(harnessStatus);
     if (path === "/cursor-update") return json({
-      supported:false, unsupported_reason:null, enabled:false, current_version:null, current_commit:null,
+      supported:false, unsupported_kind:"platform", unsupported_reason:null, enabled:false, current_version:null, current_commit:null,
       phase:"idle", busy:false,
       can_cancel:false, downloaded_bytes:0, total_bytes:null, candidate:null, error:null, recovery_required:false,
     } satisfies CursorUpdateStatus);
