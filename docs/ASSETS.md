@@ -36,7 +36,7 @@ node apps/desktop/scripts/generate-icons.mjs
 截图使用 `apps/desktop/src/demo/` 的内存数据，不连接真实账号。截图规格为 820×558 CSS 像素、浅色主题、Windows 页面布局；可用 2 倍像素密度输出以便阅读。
 
 ```sh
-npm --prefix apps/desktop run build:demo -- --outDir ../../target/docs-site/product-demo
+npm --prefix apps/desktop run build:demo
 python -m http.server 1422 --bind 127.0.0.1 --directory target/docs-site
 ```
 

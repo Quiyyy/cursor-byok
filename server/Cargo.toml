@@ -19,7 +19,6 @@ axum = "0.8"
 base64 = "0.22"
 bytes = "1"
 chrono = "0.4"
-chrono-tz = "0.10"
 dirs = "6"
 eventsource-stream = "0.2"
 futures-util = "0.3"
@@ -30,7 +29,7 @@ inno = { version = "0.7.1", features = ["extract"] }
 parking_lot = "0.12"
 pem = "3"
 prost = "0.13"
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "brotli", "deflate", "gzip", "http2", "json", "native-tls-alpn", "socks", "stream", "system-proxy", "zstd"] }
+reqwest = { version = "0.12", default-features = false, features = ["brotli", "deflate", "gzip", "http2", "json", "native-tls-alpn", "socks", "stream", "system-proxy", "zstd"] }
 regex = "1"
 rcgen = { version = "0.14", features = ["aws_lc_rs", "pem", "x509-parser"] }
 serde = { version = "1", features = ["derive"] }
@@ -52,7 +51,6 @@ uuid = { version = "1", features = ["v4"] }
 x509-parser = "0.18"
 zip = { version = "4", default-features = false, features = ["deflate"] }
 [dev-dependencies]
-flate2 = "1"
 tempfile = "3"
 tokio-rustls = "0.26"
 tower = { version = "0.5", features = ["util"] }

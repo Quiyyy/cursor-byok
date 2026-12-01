@@ -331,15 +331,6 @@ pub async fn client(store: &Store) -> Result<reqwest::Client> {
     Ok(client_builder(store).await?.build()?)
 }
 
-pub async fn blocking_client_builder(store: &Store) -> Result<reqwest::blocking::ClientBuilder> {
-    let settings = store.proxy_settings_secret().await?;
-    let mut builder = reqwest::blocking::Client::builder().use_native_tls();
-    if settings.mode.is_custom() {
-        builder = builder.proxy(custom_proxy(&settings)?);
-    }
-    Ok(builder)
-}
-
 fn custom_proxy(settings: &ProxySettingsSecret) -> Result<reqwest::Proxy> {
     let mut proxy = reqwest::Proxy::all(&settings.address)?
         .no_proxy(reqwest::NoProxy::from_string(LOCAL_NO_PROXY));

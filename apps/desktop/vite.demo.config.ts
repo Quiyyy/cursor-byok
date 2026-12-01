@@ -5,7 +5,7 @@ import { staticI18nPlugin } from "./plugins/static-i18n-plugin.ts";
 
 const desktopRoot = fileURLToPath(new URL("./", import.meta.url));
 const demoInput = fileURLToPath(new URL("./demo/index.html", import.meta.url));
-const demoOutput = fileURLToPath(new URL("../docs/public/product-demo", import.meta.url));
+const demoOutput = fileURLToPath(new URL("../../target/docs-site/product-demo", import.meta.url));
 
 export default defineConfig({
   root: desktopRoot,

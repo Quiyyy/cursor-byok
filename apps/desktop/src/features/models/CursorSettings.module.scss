@@ -208,8 +208,7 @@
   touch-action: none;
   transition: opacity 160ms ease, color 160ms ease, border-color 160ms ease, background-color 160ms ease;
 
-  &:focus-visible,
-  .modelCard:hover & {
+  &:focus-visible {
     color: var(--vscode-foreground);
     background: var(--vscode-list-hoverBackground);
     border-color: var(--vscode-sideBar-border);
@@ -266,20 +265,6 @@
   display: flex;
   flex-direction: column;
   gap: 7px;
-}
-.switches {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  label {
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    color: var(--vscode-descriptionForeground);
-    font-size: type.$font-size-xs;
-  }
 }
 
 .jsonOption {

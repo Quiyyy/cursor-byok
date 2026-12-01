@@ -152,22 +152,6 @@ impl Store {
         Ok(())
     }
 
-    pub async fn record_llm_chunk(
-        &self,
-        call_id: &str,
-        seq: i64,
-        elapsed_ms: i64,
-        data: &[u8],
-        detailed: bool,
-    ) -> Result<()> {
-        let chunk = if detailed {
-            BufferedLlmChunk::new(seq, elapsed_ms, data)
-        } else {
-            BufferedLlmChunk::metrics(seq, elapsed_ms, data.len())
-        };
-        self.record_llm_chunks(call_id, &[chunk], detailed).await
-    }
-
     pub(crate) async fn record_llm_chunks(
         &self,
         call_id: &str,

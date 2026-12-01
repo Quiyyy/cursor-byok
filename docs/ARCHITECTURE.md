@@ -213,7 +213,7 @@ Cursor 原生 WebSearch
 
 ## 已移除的实现
 
-已删除 `server/src/run/`，以及 `cursor/` 下的 `compile/`、`prompting/`、`tools/`、`checkpoint/`、`conversation/`、`transport/`、`native/`。旧 Node 工具 worker、Agent 提示模板、固定工具快照、协议提取器和整套 Agent protobuf 也已删除。
+已删除 `server/src/run/`，以及 `cursor/` 下的 `compile/`、`prompting/`、`tools/`、`checkpoint/`、`conversation/`、`transport/`、`native/`。旧 Node 工具 worker、Agent 提示模板、固定工具快照、Agent 资产提取器和整套 Agent protobuf 也已删除。独立抓包工具 [cursor-capture](../support/cursor-capture/) 使用 [cursor-protocol-extractor](../support/cursor-protocol-extractor/) 生成的 Go 协议包。
 
 旧 Agent 会话及 Cursor RPC 追踪代码、CAS blob 存储、对应 API 和界面已经移除。当前诊断由 CallRecorder 保存模型请求、响应、用量与耗时；调用来源按调用标识区分原生 Agent、External API、Commit 和模型测试，不从原生 generation 标识推断。既有迁移文件及数据库结构保留校验和，本次代码清理不重建或销毁用户数据库；旧表不再作为业务读取路径。
 

@@ -63,20 +63,6 @@
   }
 }
 
-.fileButton {
-  align-self: flex-start;
-  padding: 5px 10px;
-  color: var(--vscode-button-foreground);
-  background: var(--vscode-button-background);
-  border-radius: 4px;
-  font-size: type.$font-size-xs;
-  cursor: pointer;
-
-  input {
-    display: none;
-  }
-}
-
 .toolbar {
   flex-wrap: wrap;
 
