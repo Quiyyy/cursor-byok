@@ -1,6 +1,6 @@
 import { __getRegisteredPlugin, type JsonValue, type NetworkEventStream, type PluginContext } from "cursor-byok:plugin";
 import type { ModelEvent, ProviderSupport } from "cursor-byok:provider";
-import type { ResourceAddMethod, ResourceSupport } from "cursor-byok:resource";
+import { ResourceAuthError, type ResourceAddMethod, type ResourceSupport } from "cursor-byok:resource";
 
 if (Deno.args.length !== 1) throw new Error("plugin entry URL is required");
 await import(Deno.args[0]);
@@ -191,7 +191,11 @@ async function dispatch(message: { id: string; method: string; params?: JsonValu
     }
     await send({ type: "result", id: message.id, result: result ?? null });
   } catch (error) {
-    await send({ type: "result", id: message.id, error: error instanceof Error ? error.message : String(error) });
+    if ((message.method === "models.list" || message.method === "resource.refresh") && error instanceof ResourceAuthError) {
+      await send({ type: "result", id: message.id, result: { status: "auth-error", message: error.message } });
+    } else {
+      await send({ type: "result", id: message.id, error: error instanceof Error ? error.message : String(error) });
+    }
   } finally {
     controllers.delete(message.id);
   }

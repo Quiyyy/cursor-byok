@@ -332,8 +332,29 @@ impl PluginStateStore {
         resource_type: &str,
         drafts: Vec<ResourceDraft>,
     ) -> Result<UpsertOutcome> {
+        self.save_resource_drafts(plugin_id, resource_type, drafts, None)
+            .await
+    }
+
+    pub(super) async fn save_resource_drafts(
+        &self,
+        plugin_id: &str,
+        resource_type: &str,
+        drafts: Vec<ResourceDraft>,
+        target_id: Option<&str>,
+    ) -> Result<UpsertOutcome> {
         let _mutation = self.mutations.lock().await;
         let mut records = self.resources(plugin_id, resource_type).await?;
+        if let Some(id) = target_id {
+            let target = records.iter().find(|r| r.id == id).ok_or_else(|| {
+                Error::Config("The account being reauthorized was removed".into())
+            })?;
+            if drafts.len() != 1 || drafts[0].key != target.key {
+                return Err(Error::Config(
+                    "Sign in with the same account to reauthorize it".into(),
+                ));
+            }
+        }
         let now = now_ms();
         let mut outcome = UpsertOutcome {
             added: 0,

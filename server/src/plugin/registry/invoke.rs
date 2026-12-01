@@ -71,7 +71,7 @@ impl PluginRegistry {
                             let patch = value.get("patch").filter(|patch| !patch.is_null())
                                 .map(|patch| serde_json::from_value::<ResourcePatch>(patch.clone())).transpose()?;
                             if let (Some(patch), Some((kind, record))) = (patch, resource.as_ref()) {
-                                registry.inner.state.apply_patch_if_current(&plugin_id, kind, record, patch).await?;
+                                registry.apply_provider_patch(&plugin_id, kind, record, patch).await?;
                             }
                             match status {
                                 "completed" => return,

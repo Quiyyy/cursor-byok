@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   pluginText,
@@ -20,6 +20,7 @@ import { FormField, TextInput } from "../../shared/ui/FormControls";
 import { Modal } from "../../shared/ui/Modal";
 import { ActionMenu } from "../../shared/ui/ActionMenu";
 import { Select } from "../../shared/ui/Select";
+import { useMessage } from "../../shared/ui/message";
 import styles from "./PluginResourcePanels.module.scss";
 
 const PAGE_SIZE = 10;
@@ -36,9 +37,10 @@ export function PluginAddPanel({ plugin, onConfigured }: { plugin: PluginDescrip
   </div>;
 }
 
-function ResourceAddSection({ plugin, resource, onConfigured }: {
+function ResourceAddSection({ plugin, resource, target, onConfigured }: {
   plugin: PluginDescriptor;
   resource: PluginResourceDescriptor;
+  target?: PluginResourceView;
   onConfigured: (syncError?: string) => void;
 }) {
   return <>
@@ -47,16 +49,18 @@ function ResourceAddSection({ plugin, resource, onConfigured }: {
       pluginId={plugin.id}
       resourceType={resource.type}
       resources={resource.resources}
+      target={target}
       method={method}
       onConfigured={onConfigured}
     />)}
   </>;
 }
 
-function OAuthMethodCard({ pluginId, resourceType, resources, method, onConfigured }: {
+function OAuthMethodCard({ pluginId, resourceType, resources, target, method, onConfigured }: {
   pluginId: string;
   resourceType: string;
   resources: PluginResourceView[];
+  target?: PluginResourceView;
   method: PluginAddMethod;
   onConfigured: (syncError?: string) => void;
 }) {
@@ -121,7 +125,7 @@ function OAuthMethodCard({ pluginId, resourceType, resources, method, onConfigur
     setStatus("starting");
     setError(null);
     try {
-      const next = await api.pluginOAuthBegin(pluginId, resourceType, method.id, resourceId || undefined);
+      const next = await api.pluginOAuthBegin(pluginId, resourceType, method.id, target?.id ?? (resourceId || undefined));
       if (stopped.current) { await api.pluginOAuthCancel(next.sessionId); return; }
       setBegun(next);
       setStatus("polling");
@@ -137,7 +141,7 @@ function OAuthMethodCard({ pluginId, resourceType, resources, method, onConfigur
   return <Card className={styles.methodCard}>
     <strong>{pluginText(method.displayName, locale)}</strong>
     {method.description && <span>{pluginText(method.description, locale)}</span>}
-    {method.canRegister && resources.length > 0 && <Select
+    {!target && method.canRegister && resources.length > 0 && <Select
       ariaLabel={t("授权账号")}
       value={resourceId}
       disabled={status === "starting" || status === "polling"}
@@ -163,9 +167,19 @@ function OAuthMethodCard({ pluginId, resourceType, resources, method, onConfigur
   </Card>;
 }
 
-export function PluginAccountsPanel({ plugin, onBusyChange }: { plugin: PluginDescriptor; onBusyChange: (busy: boolean) => void }) {
+export function PluginAccountsPanel({ plugin, onBusyChange, onReauthorized }: {
+  plugin: PluginDescriptor;
+  onBusyChange: (busy: boolean) => void;
+  onReauthorized: (syncError?: string) => void;
+}) {
+  const message = useMessage();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reauthorizing, setReauthorizing] = useState<{ resource: PluginResourceDescriptor; item: PluginResourceView } | null>(null);
+  const reauthorized = useCallback((syncError?: string) => {
+    setReauthorizing(null);
+    onReauthorized(syncError);
+  }, [onReauthorized]);
   const [resourceAction, setResourceAction] = useState<{
     resource: PluginResourceDescriptor;
     item: PluginResourceView;
@@ -228,16 +242,25 @@ export function PluginAccountsPanel({ plugin, onBusyChange }: { plugin: PluginDe
     {plugin.resources.map((resource) => <ResourceList
       key={resource.type}
       resource={resource}
-      busy={busy !== null}
+      busy={busy}
+      onReauthorize={(item) => { setError(null); setReauthorizing({ resource, item }); }}
       onAction={(item, action) => openResourceAction(resource, item, action)}
-      onRefresh={(item) => void run(`refresh:${item.id}`, async () => {
-        await api.refreshPluginResource(plugin.id, resource.type, item.id);
-      })}
+      onRefresh={async (item) => {
+        if (await run(`refresh:${item.id}`, () => api.refreshPluginResource(plugin.id, resource.type, item.id))) {
+          message(t("账号状态已刷新"));
+        }
+      }}
       onDelete={(item) => run(`delete:${item.id}`, async () => {
         await api.deletePluginResource(plugin.id, resource.type, item.id);
       })}
     />)}
     {error && <span className={styles.error} role="alert">{error}</span>}
+    {reauthorizing && <Modal open title={t("重新授权 {name}", { name: reauthorizing.item.displayName })}
+      onClose={() => setReauthorizing(null)} closeLabel={t("关闭")}>
+      <div className={styles.panel}>
+        <ResourceAddSection plugin={plugin} resource={reauthorizing.resource} target={reauthorizing.item} onConfigured={reauthorized} />
+      </div>
+    </Modal>}
     {resourceAction && <ResourceActionModal
       action={resourceAction.resource.actions.find((item) => item.target === "resource") ?? null}
       cardAction={resourceAction.resource.actions.find((item) => item.target === "card") ?? null}
@@ -250,9 +273,10 @@ export function PluginAccountsPanel({ plugin, onBusyChange }: { plugin: PluginDe
   </div>;
 }
 
-function ResourceList({ resource, busy, onAction, onRefresh, onDelete }: {
+function ResourceList({ resource, busy, onAction, onRefresh, onReauthorize, onDelete }: {
   resource: PluginResourceDescriptor;
-  busy: boolean;
+  busy: string | null;
+  onReauthorize: (item: PluginResourceView) => void;
   onAction: (item: PluginResourceView, action: PluginResourceAction) => void;
   onRefresh: (item: PluginResourceView) => void;
   onDelete: (item: PluginResourceView) => Promise<boolean>;
@@ -287,7 +311,9 @@ function ResourceList({ resource, busy, onAction, onRefresh, onDelete }: {
           item={item}
           actions={resource.actions.filter((action) => action.target === "resource")}
           canRefresh={resource.canRefresh}
-          disabled={busy}
+          disabled={busy !== null}
+          refreshing={busy === `refresh:${item.id}`}
+          onReauthorize={resource.add.length ? () => onReauthorize(item) : undefined}
           onAction={(action) => onAction(item, action)}
           onRefresh={() => onRefresh(item)}
           onDelete={() => onDelete(item)}
@@ -303,10 +329,12 @@ function ResourceList({ resource, busy, onAction, onRefresh, onDelete }: {
   </FormField>;
 }
 
-function ResourceRow({ item, actions, canRefresh, disabled, onAction, onRefresh, onDelete }: {
+function ResourceRow({ item, actions, canRefresh, refreshing, disabled, onAction, onRefresh, onReauthorize, onDelete }: {
   item: PluginResourceView;
   actions: PluginResourceAction[];
   canRefresh: boolean;
+  refreshing: boolean;
+  onReauthorize?: () => void;
   disabled: boolean;
   onAction: (action: PluginResourceAction) => void;
   onRefresh: () => void;
@@ -315,6 +343,7 @@ function ResourceRow({ item, actions, canRefresh, disabled, onAction, onRefresh,
   const { locale } = useI18n();
   const [confirmRemove, setConfirmRemove] = useState(false);
   const moreItems = [
+    ...(onReauthorize && item.state.status !== "invalid" ? [{ id: "reauthorize", label: t("重新授权"), onSelect: onReauthorize }] : []),
     ...actions.map((action) => ({ id: action.id, label: pluginText(action.displayName, locale), onSelect: () => onAction(action) })),
     { id: "remove-resource", label: t("移除账号"), onSelect: () => setConfirmRemove(true) },
   ];
@@ -343,7 +372,8 @@ function ResourceRow({ item, actions, canRefresh, disabled, onAction, onRefresh,
         <Button size="small" disabled={disabled} onClick={() => setConfirmRemove(false)}>{t("取消")}</Button>
         <Button size="small" disabled={disabled} onClick={() => void onDelete().then((removed) => { if (removed) setConfirmRemove(false); })}>{t("确认移除")}</Button>
       </> : <>
-        {canRefresh && <Button size="small" disabled={disabled} onClick={onRefresh}>{t("刷新账号")}</Button>}
+        {item.state.status === "invalid" && onReauthorize && <Button variant="primary" size="small" disabled={disabled} onClick={onReauthorize}>{t("重新授权")}</Button>}
+        {canRefresh && <Button size="small" disabled={disabled} onClick={onRefresh}>{refreshing ? t("正在刷新…") : t("刷新账号")}</Button>}
         {moreItems.length > 0 && <ActionMenu label={t("更多")} disabled={disabled} items={moreItems} />}
       </>}
     </div>

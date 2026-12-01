@@ -22,14 +22,7 @@ impl PluginRegistry {
                 ))
             })?;
         let selected = match resource_id {
-            Some(id) if method.can_register => {
-                Some(self.find_record(plugin_id, resource_type, id).await?)
-            }
-            Some(_) => {
-                return Err(Error::Config(
-                    "This login method does not reuse registrations".into(),
-                ))
-            }
+            Some(id) => Some(self.find_record(plugin_id, resource_type, id).await?),
             None => None,
         };
         // 同一添加入口只有一个活跃生命周期。重新开始时先丢弃旧会话，
@@ -107,7 +100,7 @@ impl PluginRegistry {
                                 "state": state,
                                 "codeChallenge": code_challenge,
                                 "hostId": host_id,
-                                "resource": selected.as_ref().map(|record| record.snapshot(resource_type)),
+                                "resource": selected.as_ref().filter(|_| method.can_register).map(|record| record.snapshot(resource_type)),
                             },
                         }),
                         CancellationToken::new(),
@@ -144,6 +137,7 @@ impl PluginRegistry {
         self.inner.oauth_sessions.lock().await.insert(
             session_id.clone(),
             OAuthSession {
+                target_resource_id: resource_id.map(str::to_owned),
                 plugin_id: plugin_id.to_owned(),
                 resource_type: resource_type.to_owned(),
                 method_id: method_id.to_owned(),
@@ -344,7 +338,7 @@ impl PluginRegistry {
                     .persist_oauth_resources(
                         &entry,
                         &executable,
-                        &plugin_id,
+                        session_id,
                         &resource_type,
                         resources,
                         false,
@@ -392,15 +386,14 @@ impl PluginRegistry {
         };
 
         let result = async {
-            let cancellation = self
-                .inner
-                .oauth_sessions
-                .lock()
-                .await
-                .get(session_id)
-                .ok_or(Error::Cancelled)?
-                .cancellation
-                .clone();
+            let (cancellation, targeted) = {
+                let sessions = self.inner.oauth_sessions.lock().await;
+                let active = sessions.get(session_id).ok_or(Error::Cancelled)?;
+                (
+                    active.cancellation.clone(),
+                    active.target_resource_id.is_some(),
+                )
+            };
             let executable = self.executable()?;
             let entry = self.find_entry(&executable, &plugin_id).await?;
             let registration = find_resource(&entry, &resource_type)?
@@ -420,6 +413,11 @@ impl PluginRegistry {
                     )
                     .await?;
                 if let Some(draft) = serde_json::from_value::<Option<ResourceDraft>>(value)? {
+                    if targeted {
+                        return Err(Error::Config(
+                            "Reauthorization must reuse the selected registration".into(),
+                        ));
+                    }
                     if self
                         .inner
                         .state
@@ -464,7 +462,7 @@ impl PluginRegistry {
             self.persist_oauth_resources(
                 &entry,
                 &executable,
-                &plugin_id,
+                session_id,
                 &resource_type,
                 resources,
                 registration,
@@ -475,6 +473,13 @@ impl PluginRegistry {
 
         self.inner.oauth_sessions.lock().await.remove(session_id);
         match result {
+            Ok(OAuthPollResponse::Failed { message }) => {
+                let _ = response.send(CallbackOutcome {
+                    success: false,
+                    message: Some(message.clone()),
+                });
+                Ok(OAuthPollResponse::Failed { message })
+            }
             Ok(completed) => {
                 let _ = response.send(CallbackOutcome {
                     success: true,
@@ -497,11 +502,21 @@ impl PluginRegistry {
         &self,
         entry: &PluginEntry,
         executable: &Path,
-        plugin_id: &str,
+        session_id: &str,
         resource_type: &str,
         resources: Vec<ResourceDraft>,
         select_account: bool,
     ) -> Result<OAuthPollResponse> {
+        let plugin_id = entry.manifest.id.as_str();
+        let target = self
+            .inner
+            .oauth_sessions
+            .lock()
+            .await
+            .get(session_id)
+            .ok_or(Error::Cancelled)?
+            .target_resource_id
+            .clone();
         let selected_key = if select_account {
             if resources.len() != 1 {
                 return Err(Error::Protocol(
@@ -512,11 +527,17 @@ impl PluginRegistry {
         } else {
             None
         };
-        let outcome = self
+        let outcome = match self
             .inner
             .state
-            .upsert_resources(plugin_id, resource_type, resources)
-            .await?;
+            .save_resource_drafts(plugin_id, resource_type, resources, target.as_deref())
+            .await
+        {
+            Err(Error::Config(message)) if target.is_some() => {
+                return Ok(OAuthPollResponse::Failed { message })
+            }
+            other => other?,
+        };
         if let Some(key) = selected_key {
             let record = self
                 .inner
