@@ -21,7 +21,7 @@ export function VirtualPage({ sections, className, contentClassName }: { section
     estimateSize={estimateSize}
     renderItem={renderItem}
     overscan={2}
-    itemGap={16}
+    itemGap={24}
     scrollbarSize={7}
     scrollbarInsetTop="var(--app-content-top)"
     className={[styles.root, "scroll-shadow-top", className].filter(Boolean).join(" ")}

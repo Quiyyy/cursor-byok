@@ -18,7 +18,7 @@ test("unverified Cursor updates expose the verification boundary without offerin
     return route.fulfill({json:current});
   });
   await page.goto(`${app.origin}/__byok-api__/#/settings`);
-  await page.getByRole("button",{name:"Cursor 增强",exact:true}).click();
+  await page.getByRole("button",{name:"集成",exact:true}).click();
   await expect(page.getByText("已验证组合：Cursor 3.28.7 · 内置 Harness",{exact:true})).toBeVisible();
   await page.getByRole("button",{name:"检查更新",exact:true}).click();
   await expect(page.getByText("未提供安装的新版本：3.30.8",{exact:true})).toBeVisible();
@@ -40,7 +40,7 @@ test("a prepared verified update requires confirmation and reports its asynchron
     current={...current,phase:"installing",busy:true};return route.fulfill({json:current});
   });
   await page.goto(`${app.origin}/__byok-api__/#/settings`);
-  await page.getByRole("button",{name:"Cursor 增强",exact:true}).click();
+  await page.getByRole("button",{name:"集成",exact:true}).click();
   await page.getByRole("button",{name:"更新并重启 Cursor",exact:true}).click();
   const dialog=page.getByRole("alertdialog",{name:"更新并重启 Cursor",exact:true});
   await expect(dialog).toBeVisible();expect(installs).toBe(0);
@@ -63,7 +63,7 @@ test("Windows managed settings persist and restore user edits without affecting 
   await writeFile(path.resolve(app.cursorApp,"../../Cursor.exe"),pe);
   await page.setViewportSize({width:820,height:558});
   await page.goto(`${app.origin}/__byok-api__/#/settings`);
-  await page.getByRole("button",{name:"Cursor 增强",exact:true}).click();
+  await page.getByRole("button",{name:"集成",exact:true}).click();
   const toggle=page.getByRole("switch",{name:"由 BYOK 管理 Cursor 更新",exact:true});
   await toggle.click();
   await page.getByRole("alertdialog").getByRole("button",{name:"取消",exact:true}).click();
@@ -76,7 +76,7 @@ test("Windows managed settings persist and restore user edits without affecting 
   const unprepared=await app.api.post("/__byok-api__/api/cursor-update/install",{data:{candidate_id:"not-prepared"}});
   expect(unprepared.status()).toBe(400);expect((await unprepared.json()).message).toContain("Check the Cursor update");
   await page.reload();
-  await page.getByRole("button",{name:"Cursor 增强",exact:true}).click();
+  await page.getByRole("button",{name:"集成",exact:true}).click();
   await expect(toggle).toBeChecked();
   const takeover=await app.api.put("/__byok-api__/api/harness/cursor/enabled",{data:{enabled:true}});
   expect(takeover.status()).toBe(400);expect((await takeover.json()).message).toContain("has not been verified");

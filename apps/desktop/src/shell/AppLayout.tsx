@@ -1,74 +1,118 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { IconifyIcon } from "@iconify/react/offline";
 import KeepAliveRouteOutlet from "keepalive-for-react-router";
 import { NavLink, useLocation } from "react-router-dom";
+import { api } from "../shared/api";
 import { PageLayout } from "./layout/PageLayout";
-import { Card } from "../shared/ui/Card";
 import controls from "../shared/ui/Controls.module.scss";
 import { Icon } from "../shared/ui/Icon";
 import { TooltipTrigger } from "../shared/ui/TooltipTrigger";
-import { refreshIcon } from "../shared/ui/icons";
-import { accountsIcon, callsIcon, modelsIcon, overviewIcon, preferencesIcon } from "../shared/ui/workbenchIcons";
-import { CursorTakeover } from "../features/cursor/CursorTakeover";
-import { VirtualList } from "../shared/virtual/VirtualList";
-import {refreshPage} from "./refresh";
+import { callsIcon, gearIcon, helpIcon, modelsIcon, overviewIcon, pluginsIcon } from "../shared/ui/icons";
+import { useMessage } from "../shared/ui/message";
+import { refreshPage } from "./refresh";
+import { invalidateOverview } from "../features/home/useOverview";
+import { useModelsStore } from "../features/models/state";
+import { usePluginsStore } from "../features/plugins/state";
+import { useSettingsStore } from "../features/settings/state";
+import { refreshLineIcon } from "../shared/ui/icons";
 import { useUpdateStore } from "../shared/store/updateStore";
 import styles from "./AppLayout.module.scss";
+import { CursorTakeover } from "../features/cursor/CursorTakeover";
 import { PageActionsTarget } from "./PageActions";
 
-type MenuItem = { path: string; label: string; icon: IconifyIcon };
-
 const keptAlivePages = ["/", "/calls", "/settings", "/models", "/providers"];
+const tutorialReadStorageKey = "cursor-byok:tutorial-read";
+const tutorialUrl = "https://github.com/Quiyyy/cursor-byok/blob/main/README-CN.md";
+const FOCUS_REFRESH_INTERVAL_MS = 15_000;
 
 export function AppLayout() {
-  const [busy,setBusy] = useState(false);
   const { availableVersion } = useUpdateStore();
+  const message = useMessage();
   const location = useLocation();
   const [leftActionTarget, setLeftActionTarget] = useState<HTMLDivElement | null>(null);
   const [rightActionTarget, setRightActionTarget] = useState<HTMLDivElement | null>(null);
+  const [tutorialRead, setTutorialRead] = useState(() => {
+    try {
+      return localStorage.getItem(tutorialReadStorageKey) === "true";
+    } catch {
+      return false;
+    }
+  });
   const [filterTarget, setFilterTarget] = useState<HTMLDivElement | null>(null);
-  const menuItems: MenuItem[] = [
-    { path: "/", label: t("运行概览"), icon: overviewIcon },
-    { path: "/models", label: t("模型管理"), icon: modelsIcon },
-    { path: "/providers", label: t("账号连接"), icon: accountsIcon },
-    { path: "/calls", label: t("调用记录"), icon: callsIcon },
+  const { error: modelError } = useModelsStore();
+  const { error: pluginError } = usePluginsStore();
+  const { error: settingsError } = useSettingsStore();
+  const retryVisible = (location.pathname === "/settings" && (modelError || pluginError || settingsError))
+    || (location.pathname === "/models" && modelError) || (location.pathname === "/providers" && pluginError);
+  const lastFocusRefresh = useRef(Date.now());
+  const pages: { path: string; label: string; icon: IconifyIcon }[] = [
+    { path: "/", label: t("概览"), icon: overviewIcon },
+    { path: "/calls", label: t("调用"), icon: callsIcon },
+    { path: "/models", label: t("模型"), icon: modelsIcon },
+    { path: "/providers", label: t("插件"), icon: pluginsIcon },
   ];
+
+  // Data refreshes when the window regains focus instead of via a manual button.
+  useEffect(() => {
+    const refreshOnFocus = () => {
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastFocusRefresh.current < FOCUS_REFRESH_INTERVAL_MS) return;
+      lastFocusRefresh.current = now;
+      if (location.pathname === "/") invalidateOverview();
+      else if (location.pathname !== "/calls") void refreshPage(location.pathname);
+    };
+    window.addEventListener("focus", refreshOnFocus);
+    document.addEventListener("visibilitychange", refreshOnFocus);
+    return () => {
+      window.removeEventListener("focus", refreshOnFocus);
+      document.removeEventListener("visibilitychange", refreshOnFocus);
+    };
+  }, [location.pathname]);
+
+  const openTutorial = useCallback(() => {
+    void api.openExternalUrl(tutorialUrl)
+      .then(() => {
+        setTutorialRead(true);
+        try {
+          localStorage.setItem(tutorialReadStorageKey, "true");
+        } catch {
+          // Read state remains valid for the current session when storage is unavailable.
+        }
+      })
+      .catch((cause) => message(cause instanceof Error ? cause.message : String(cause)));
+  }, [message]);
 
   return <PageLayout className={styles.root}>
     <aside className={styles.sidebar}>
       <nav className={styles.navigation} aria-label={t("主菜单")}>
-        <div className={styles.navigationHeader}><CursorTakeover /></div>
-        <VirtualList
-          items={menuItems}
-          itemKey="path"
-          estimatedItemHeight={40}
-          itemGap={3}
-          className={`${styles.navigationList} scroll-shadow-bottom`}
-        >
-          {(item) => <div className={styles.navigationRow} key={item.path}>
-            <NavLink to={item.path} end={item.path === "/"}>
-              <Icon icon={item.icon} size="1.2em" />
-              <span>{item.label}</span>
-            </NavLink>
-          </div>}
-        </VirtualList>
-        <div className={styles.navigationFooter}>
-          {document.documentElement.dataset.demo && <span className={styles.demoNotice}>{t("演示模式 · 数据仅保存在内存")}</span>}
-          <div className={styles.navigationRow}>
-            <NavLink to="/settings"><Icon icon={preferencesIcon} size="1.2em" /><span>{t("系统设置")}</span>{availableVersion && <span className={styles.menuIndicatorDot} aria-hidden="true" />}</NavLink>
-          </div>
-        </div>
+        {pages.map((page) => <NavLink key={page.path} to={page.path} end={page.path === "/"} className={styles.navItem}>
+          <Icon icon={page.icon} size="1.25em" />
+          <span>{page.label}</span>
+        </NavLink>)}
       </nav>
+      <div className={styles.sidebarFooter}>
+        <CursorTakeover />
+        <div className={styles.footerRow}>
+          <NavLink to="/settings" className={styles.navItem}>
+            <Icon icon={gearIcon} size="1.25em" />
+            <span>{t("设置")}</span>
+            {availableVersion && <span className={styles.indicatorDot} aria-label={t("有新版本")} />}
+          </NavLink>
+          <TooltipTrigger label={t("使用教程")}>
+            <button type="button" className={`${controls.iconButton} ${styles.helpButton}`} aria-label={t("使用教程")} onClick={openTutorial}>
+              <Icon icon={helpIcon} size="1.25em" />
+              {!tutorialRead && <span className={styles.indicatorDot} aria-hidden="true" />}
+            </button>
+          </TooltipTrigger>
+        </div>
+      </div>
     </aside>
     <main className={styles.content}>
       <div className={styles.actionRegion}>
-        <Card className={styles.actions}>
-          <div ref={setLeftActionTarget} className={styles.pageActions} />
-          {location.pathname !== "/" && <TooltipTrigger label={t("刷新")}><button className={controls.iconButton} aria-label={t("刷新")} disabled={busy} onClick={() => {setBusy(true); void refreshPage(location.pathname).finally(()=>setBusy(false));}}>
-            <Icon className={busy ? controls.spin : ""} icon={refreshIcon} size="1.1em" />
-          </button></TooltipTrigger>}
-          <div ref={setRightActionTarget} className={styles.pageActions} />
-        </Card>
+        <div ref={setLeftActionTarget} className={styles.pageActions} />
+        <div ref={setRightActionTarget} className={styles.pageActions} />
+        {retryVisible && <button type="button" className={controls.iconButton} aria-label={t("刷新")} onClick={() => void refreshPage(location.pathname)}><Icon icon={refreshLineIcon} /></button>}
       </div>
       <div ref={setFilterTarget} className={styles.filterRegion} />
       <PageActionsTarget.Provider value={{ left: leftActionTarget, right: rightActionTarget, filters: filterTarget }}>

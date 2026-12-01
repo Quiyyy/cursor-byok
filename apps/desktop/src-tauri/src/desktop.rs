@@ -155,7 +155,34 @@ fn create_main_window(
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true);
 
-    builder.build()
+    let window = builder.build()?;
+    #[cfg(target_os = "windows")]
+    set_taskbar_icon(&window)?;
+    Ok(window)
+}
+
+#[cfg(target_os = "windows")]
+fn set_taskbar_icon(window: &WebviewWindow) -> tauri::Result<()> {
+    use std::ptr::null;
+    use windows_sys::Win32::{
+        System::LibraryLoader::GetModuleHandleW,
+        UI::WindowsAndMessaging::{LoadIconW, SendMessageW, ICON_BIG, IDI_APPLICATION, WM_SETICON},
+    };
+
+    let hwnd = window.hwnd()?.0;
+    // Tauri embeds the application's ICO under IDI_APPLICATION and supplies the small
+    // window icon. Set the large icon before Explorer creates the taskbar button.
+    unsafe {
+        let module = GetModuleHandleW(null());
+        if !module.is_null() {
+            let icon = LoadIconW(module, IDI_APPLICATION);
+            if !icon.is_null() {
+                // LoadIconW returns a shared resource owned by the module.
+                SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, icon as isize);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// 按需打开主窗口:webview 仅在需要界面时创建,关闭窗口即销毁释放内存。

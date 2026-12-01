@@ -1,0 +1,135 @@
+@use "../../styles/typography" as type;
+
+.group {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.header {
+  min-height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 2px;
+}
+
+.title {
+  margin: 0;
+  font-size: type.$font-size-base;
+  font-weight: 600;
+}
+
+.note {
+  margin-left: 8px;
+  color: var(--vscode-descriptionForeground);
+  font-weight: 400;
+}
+
+.footnote {
+  margin: 0 2px;
+  color: var(--vscode-descriptionForeground);
+  font-size: type.$font-size-xs;
+}
+
+.groupAction {
+  padding: 2px 4px;
+  color: var(--vscode-descriptionForeground);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  font-size: type.$font-size-xs;
+
+  &:hover:not(:disabled) { color: var(--vscode-foreground); }
+  &:disabled { opacity: 0.45; cursor: default; }
+}
+
+.row {
+  min-height: 50px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px;
+
+  & + & { border-top: 1px solid var(--vscode-sideBar-border); }
+}
+
+.label {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.control {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+
+  // Pull a trailing icon button flush with the row's text edge.
+  > .iconButton:last-child { margin-right: -6px; }
+}
+
+.select {
+  width: 168px;
+}
+
+.segmented {
+  display: inline-flex;
+  padding: 2px;
+  background: var(--oa-surface-subtle);
+  border: 1px solid var(--vscode-sideBar-border);
+  border-radius: 9px;
+
+  button {
+    height: 26px;
+    padding: 0 12px;
+    color: var(--vscode-descriptionForeground);
+    background: transparent;
+    border: 0;
+    border-radius: 7px;
+    font-size: type.$font-size-xs;
+
+    &:hover { color: var(--vscode-foreground); }
+
+    &[aria-checked="true"] {
+      color: var(--vscode-foreground);
+      background: var(--vscode-editorWidget-background);
+      box-shadow: 0 0 0 1px var(--vscode-sideBar-border);
+    }
+  }
+}
+
+// `input.input` outranks the shared TextInput class regardless of stylesheet order.
+input.input {
+  height: 30px;
+}
+
+.number {
+  width: 92px;
+  font-family: var(--oa-code-font);
+  font-size: type.$font-size-xs;
+  text-align: right;
+}
+
+.text {
+  width: 220px;
+}
+
+.code {
+  width: 260px;
+  font-family: var(--oa-code-font);
+  font-size: type.$font-size-xs;
+}
+
+.value {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--vscode-descriptionForeground);
+  font-family: var(--oa-code-font);
+  font-size: type.$font-size-xs;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

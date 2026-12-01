@@ -1,13 +1,13 @@
 @use "../../styles/typography" as type;
 
 .control {
-  min-height: 36px;
+  min-height: 34px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 4px 10px;
-  font-size: type.$font-size-xs;
+  padding: 0 9px;
+  font-size: type.$font-size-base;
   color: var(--vscode-descriptionForeground);
 
   label { min-width: 0; line-height: 1.3; cursor: pointer; }
@@ -39,7 +39,10 @@
   }
 }
 
-.switch { flex: 0 0 auto; }
+.switch {
+  --switch-on-background: var(--oa-accent);
+  flex: 0 0 auto;
+}
 .setup { display: flex; flex-direction: column; gap: 14px; }
 .setupHint { margin: 0; color: var(--vscode-descriptionForeground); line-height: 1.5; }
 .setupActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

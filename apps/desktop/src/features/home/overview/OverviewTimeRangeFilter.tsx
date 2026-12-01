@@ -5,12 +5,12 @@ import { parseTimeInput } from "../../../shared/utils/parseTimeInput";
 import controls from "../../../shared/ui/Controls.module.scss";
 import { Icon } from "../../../shared/ui/Icon";
 import { ModelSelect, type ModelSelectOption } from "../../../shared/ui/ModelSelect";
-import { Select } from "../../../shared/ui/Select";
+import { TextTabs } from "../../../shared/ui/TextTabs";
 import { TooltipTrigger } from "../../../shared/ui/TooltipTrigger";
-import { refreshIcon } from "../../../shared/ui/icons";
+import { calendarIcon, refreshLineIcon } from "../../../shared/ui/icons";
 import styles from "./OverviewTimeRangeFilter.module.scss";
 
-export type OverviewRangePreset = "ten-minutes" | "hour" | "today" | "week" | "month" | "custom";
+export type OverviewRangePreset = "ten-minutes" | "hour" | "today" | "day" | "week" | "month" | "calendar-month" | "custom";
 export type QuickPreset = "four-hours" | "twenty-four-hours";
 
 export function OverviewTimeRangeFilter({ value, quick, customOpen, customStart, customEnd, modelOptions, selectedModels, busy, onSelect, onQuickSelect, onCustomOpenChange, onCustomStartChange, onCustomEndChange, onSelectedModelsChange, onCustomApply, onRefresh }: {
@@ -32,11 +32,10 @@ export function OverviewTimeRangeFilter({ value, quick, customOpen, customStart,
   onRefresh: () => void;
 }) {
   const presets: Array<{ value: Exclude<OverviewRangePreset, "custom">; label: string }> = [
-    { value: "ten-minutes", label: t("近10分钟") },
-    { value: "hour", label: t("近1小时") },
-    { value: "today", label: t("近1自然日") },
-    { value: "week", label: t("近一周") },
-    { value: "month", label: t("近一个月") },
+    { value: "hour", label: t("1 小时") },
+    { value: "day", label: t("24 小时") },
+    { value: "week", label: t("7 天") },
+    { value: "month", label: t("30 天") },
   ];
   const quickPresets: Array<{ value: QuickPreset; label: string }> = [
     { value: "four-hours", label: t("近4小时") },
@@ -75,31 +74,19 @@ export function OverviewTimeRangeFilter({ value, quick, customOpen, customStart,
   const parsedEnd = parseTimeInput(customEnd);
   const customValid = parsedStart !== null && parsedEnd !== null && parsedStart < parsedEnd;
   return <div className={styles.root} aria-label={t("概览时间范围")}>
-    <div className={styles.modelPicker}><ModelSelect mode="multiple" label={t("模型")} value={selectedModels} options={modelOptions} onChange={onSelectedModelsChange} /></div>
-    <div className={styles.compactPicker}><Select ariaLabel={t("概览时间范围")} value={value}
-      options={[...presets, { value: "custom", label: t("自定义") }]}
-      onChange={(next) => next === "custom" ? onCustomOpenChange(true) : onSelect(next as Exclude<OverviewRangePreset, "custom">)} /></div>
-    <div className={styles.presets}>
-      {presets.map((preset) => <button
-        key={preset.value}
-        type="button"
-        aria-pressed={value === preset.value}
-        onClick={() => onSelect(preset.value)}
-      >{preset.label}</button>)}
-    </div>
-    <button
-      className={`${controls.secondary} ${styles.customButton}`}
+    <TextTabs options={presets} ariaLabel={t("概览时间范围")} value={value === "custom" ? null : value} onChange={onSelect} />
+    <TooltipTrigger label={t("自定义")}><button
+      className={controls.iconButton}
       ref={customButton}
       type="button"
+      aria-label={t("自定义")}
       aria-haspopup="dialog"
       aria-controls={customOpen ? popoverId : undefined}
       aria-expanded={customOpen}
-      aria-pressed={value === "custom"}
+      aria-pressed={!presets.some((preset) => preset.value === value)}
       onClick={() => onCustomOpenChange(!customOpen)}
-    >{t("自定义")}</button>
-    <TooltipTrigger label={t("刷新")}><button className={controls.iconButton} aria-label={t("刷新")} disabled={busy} onClick={onRefresh}>
-      <Icon className={busy ? controls.spin : ""} icon={refreshIcon} size="1.1em" />
-    </button></TooltipTrigger>
+    ><Icon icon={calendarIcon} size="1.1em" /></button></TooltipTrigger>
+    <ModelSelect compact mode="multiple" label={t("模型")} value={selectedModels} options={modelOptions} onChange={onSelectedModelsChange} />
     {customOpen && createPortal(<div
       id={popoverId}
       ref={popover}
@@ -117,6 +104,9 @@ export function OverviewTimeRangeFilter({ value, quick, customOpen, customStart,
       }}
     >
       <div className={styles.quickPresets} aria-label={t("快捷时间范围")}>
+        <button type="button" aria-pressed={value === "ten-minutes"} onClick={() => onSelect("ten-minutes")}>{t("近10分钟")}</button>
+        <button type="button" aria-pressed={value === "today"} onClick={() => onSelect("today")}>{t("近1自然日")}</button>
+        <button type="button" aria-pressed={value === "calendar-month"} onClick={() => onSelect("calendar-month")}>{t("近一个月")}</button>
         {quickPresets.map((preset) => <button
           key={preset.value}
           type="button"
@@ -128,6 +118,7 @@ export function OverviewTimeRangeFilter({ value, quick, customOpen, customStart,
       <label><span>{t("结束时间")}</span><input type="text" placeholder={t("如：现在、2026-08-23 18:00")} value={customEnd} onChange={(event) => onCustomEndChange(event.target.value)} /></label>
       {!customValid && (customStart.trim() !== "" || customEnd.trim() !== "") && <span className={styles.validationHint}>{t("请输入有效的时间范围，且开始时间早于结束时间")}</span>}
       <div className={styles.popoverActions}>
+        <button type="button" className={controls.iconButton} aria-label={t("刷新")} disabled={busy} onClick={() => { onRefresh(); onCustomOpenChange(false); }}><Icon icon={refreshLineIcon} /></button>
         <button type="button" className={controls.secondary} onClick={() => onCustomOpenChange(false)}>{t("取消")}</button>
         <button type="button" className={controls.primary} disabled={!customValid} onClick={onCustomApply}>{t("应用")}</button>
       </div>

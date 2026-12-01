@@ -1,8 +1,8 @@
+import type { ReactNode } from "react";
 import { formatCompactInteger, formatInteger } from "../../../shared/utils/numberFormat";
 import { useSettingsStore } from "../../settings/state";
-import { Icon } from "../../../shared/ui/Icon";
-import { useTooltip, type TooltipAnchor } from "../../../shared/ui/Tooltip";
-import { informationOutlineIcon } from "../../../shared/ui/icons";
+import { Card } from "../../../shared/ui/Card";
+import { useTooltip } from "../../../shared/ui/Tooltip";
 import styles from "./HomeMetrics.module.scss";
 
 export type HomeMetricsData = {
@@ -21,8 +21,8 @@ function formatMetricValue(value: number) {
   return full === compact ? full : `${full} (${compact})`;
 }
 
-function formatRate(value: number | null) {
-  return value === null ? t("暂无数据") : `${(Math.max(0, Math.min(1, value)) * 100).toFixed(2)}%`;
+function formatRate(value: number | null, digits = 2) {
+  return value === null ? t("暂无数据") : `${(Math.max(0, Math.min(1, value)) * 100).toFixed(digits)}%`;
 }
 
 function calculateRate(numerator: number, denominator: number) {
@@ -37,32 +37,31 @@ function formatUSD(value: number) {
   return `$${value.toFixed(2)}`;
 }
 
-function elementAnchor(element: HTMLElement): TooltipAnchor {
-  return {
+function Metric({ label, value, detail }: { label: string; value: ReactNode; detail: string }) {
+  const { show, hide } = useTooltip();
+  const showDetail = (element: HTMLElement) => show({
     contextElement: element,
     getBoundingClientRect: () => element.getBoundingClientRect(),
-  };
-}
+  }, undefined, <div className={styles.tooltipText}>{detail}</div>);
 
-function InfoTooltip({ content }: { content: string }) {
-  const { show, hide } = useTooltip();
-
-  return <button
-    type="button"
-    className={styles.info}
-    aria-label={t("查看说明")}
-    onMouseEnter={(event) => show(elementAnchor(event.currentTarget), undefined, <div className={styles.tooltipText}>{content}</div>)}
+  return <article
+    className={styles.metric}
+    tabIndex={0}
+    onMouseEnter={(event) => showDetail(event.currentTarget)}
     onMouseLeave={hide}
-    onFocus={(event) => show(elementAnchor(event.currentTarget), undefined, <div className={styles.tooltipText}>{content}</div>)}
+    onFocus={(event) => showDetail(event.currentTarget)}
     onBlur={hide}
-  ><Icon icon={informationOutlineIcon} size="1.1em" /></button>;
+  >
+    <div className={styles.value}>{value}</div>
+    <div className={styles.label}>{label}</div>
+  </article>;
 }
 
 export function HomeMetrics({ data }: { data: HomeMetricsData }) {
   const { pricing } = useSettingsStore();
   const inputTokens = Math.max(0, data.promptTokens - data.cacheReadTokens - data.cacheWriteTokens);
   const outputTokens = Math.max(0, data.tokenUsage - data.promptTokens);
-  const defaultCacheHitRate = calculateRate(data.cacheReadTokens, data.cacheReadTokens + inputTokens);
+  const cacheHitRate = calculateRate(data.cacheReadTokens, data.cacheReadTokens + inputTokens);
   const cacheReuseRate = calculateRate(
     data.cacheReadTokens,
     data.cacheReadTokens + data.cacheWriteTokens + inputTokens,
@@ -75,38 +74,29 @@ export function HomeMetrics({ data }: { data: HomeMetricsData }) {
     cacheWrite: priceTokens(data.cacheWriteTokens, pricing.cache_write_per_million),
   };
   const totalCost = costs.input + costs.output + costs.cacheRead + costs.cacheWrite;
-  const cacheTooltip = [
-    t("当前：{rate}", { rate: formatRate(defaultCacheHitRate) }),
-    t("公式：缓存读取 /（缓存读取 + 非缓存输入）"),
-    t("默认 {defaultRate} / 计入创建 {reuseRate}", {
-      defaultRate: formatRate(defaultCacheHitRate),
-      reuseRate: formatRate(cacheReuseRate),
-    }),
-  ].join("\n");
-  const callsTooltip = [
-    t("按历史 LLM 调用记录汇总，进行中的调用不计入。"),
-    "",
+
+  const callsDetail = [
     t("总调用：{count}", { count: formatMetricValue(data.llmCalls) }),
     t("成功调用：{count}", { count: formatMetricValue(data.successfulCalls) }),
     t("异常调用：{count}", { count: formatMetricValue(data.failedCalls) }),
     t("成功占比：{rate}", { rate: formatRate(successfulCallRate) }),
   ].join("\n");
-  const tokensTooltip = [
-    t("总请求 Token 包含提示词和模型输出。"),
-    "",
+  const tokensDetail = [
     t("总请求：{tokens}", { tokens: formatMetricValue(data.tokenUsage) }),
     t("提示词：{tokens}", { tokens: formatMetricValue(data.promptTokens) }),
     t("输出推算：{tokens}", { tokens: formatMetricValue(outputTokens) }),
     t("非缓存输入：{tokens}", { tokens: formatMetricValue(inputTokens) }),
     t("缓存读取：{tokens}", { tokens: formatMetricValue(data.cacheReadTokens) }),
     t("缓存写入：{tokens}", { tokens: formatMetricValue(data.cacheWriteTokens) }),
-    "",
-    t("缓存读写已计入提示词侧统计。"),
   ].join("\n");
-  const costTooltip = [
-    t("按配置单价估算，非实际账单"),
-    t("缓存统计策略：默认口径（{rate}）", { rate: formatRate(defaultCacheHitRate) }),
-    "",
+  const cacheDetail = [
+    t("公式：缓存读取 /（缓存读取 + 非缓存输入）"),
+    t("默认 {defaultRate} / 计入创建 {reuseRate}", {
+      defaultRate: formatRate(cacheHitRate),
+      reuseRate: formatRate(cacheReuseRate),
+    }),
+  ].join("\n");
+  const costDetail = [
     t("普通输入：{tokens} × ${price}/1M = {cost}", {
       tokens: formatMetricValue(inputTokens),
       price: pricing.input_per_million,
@@ -127,26 +117,20 @@ export function HomeMetrics({ data }: { data: HomeMetricsData }) {
       price: pricing.cache_write_per_million,
       cost: formatUSD(costs.cacheWrite),
     }),
-    "",
     t("合计：{cost}", { cost: formatUSD(totalCost) }),
   ].join("\n");
 
-  return <section className={styles.root} aria-label={t("调用统计")}>
-    <article className={styles.metric}>
-      <div className={styles.label}>{t("LLM 调用")}<InfoTooltip content={callsTooltip} /></div>
-      <div className={styles.value} title={formatInteger(data.llmCalls)}>{formatCompactInteger(data.llmCalls)}</div>
-    </article>
-    <article className={styles.metric}>
-      <div className={styles.label}>{t("Token 消耗")}<InfoTooltip content={tokensTooltip} /></div>
-      <div className={styles.value} title={formatInteger(data.tokenUsage)}>{formatCompactInteger(data.tokenUsage)}</div>
-    </article>
-    <article className={styles.metric}>
-      <div className={styles.label}>{t("缓存命中率")}<InfoTooltip content={cacheTooltip} /></div>
-      <div className={styles.value}>{formatRate(defaultCacheHitRate)}</div>
-    </article>
-    <article className={styles.metric}>
-      <div className={styles.label}>{t("价值估算")}<InfoTooltip content={costTooltip} /></div>
-      <div className={styles.value} title={formatUSD(totalCost)}>{formatUSD(totalCost)}</div>
-    </article>
-  </section>;
+  return <Card as="section" className={styles.root} aria-label={t("调用统计")}>
+    <Metric
+      label={t("调用")}
+      value={<>
+        {formatCompactInteger(data.llmCalls)}
+        {data.failedCalls > 0 && <span className={styles.failed}>{t("· {count} 失败", { count: formatCompactInteger(data.failedCalls) })}</span>}
+      </>}
+      detail={callsDetail}
+    />
+    <Metric label="Token" value={formatCompactInteger(data.tokenUsage)} detail={tokensDetail} />
+    <Metric label={t("缓存命中")} value={cacheHitRate === null ? "—" : formatRate(cacheHitRate, 1)} detail={cacheDetail} />
+    <Metric label={t("估算价值")} value={formatUSD(totalCost)} detail={costDetail} />
+  </Card>;
 }

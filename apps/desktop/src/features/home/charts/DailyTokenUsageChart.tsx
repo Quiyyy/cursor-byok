@@ -2,9 +2,10 @@ import type { EChartsCoreOption } from "echarts/core";
 import { useMemo, useState } from "react";
 import type { TokenUsageGranularity } from "../../../shared/api";
 import { formatCompactInteger } from "../../../shared/utils/numberFormat";
+import { ChartSection } from "./ChartSection";
 import { EChart } from "./EChart";
+import { useCssVariables } from "./useCssVariables";
 import styles from "./DailyTokenUsageChart.module.scss";
-import { useSettingsStore } from "../../settings/state";
 
 export type DailyTokenUsage = {
   bucketStartMs: number;
@@ -14,29 +15,30 @@ export type DailyTokenUsage = {
   outputTokens: number;
 };
 
-type TooltipItem = {
-  dataIndex: number;
-};
+type SeriesKey = Exclude<keyof DailyTokenUsage, "bucketStartMs">;
 
-const seriesColors = {
-  input: "#0091ff",
-  cacheRead: "#40c463",
-  cacheWrite: "#3A62BA",
-  output: "#E7B40B",
-} as const;
-const levelLineColor = "#E7B40B";
+const SERIES = [
+  { key: "inputTokens", color: "--oa-chart-1" },
+  { key: "cacheReadTokens", color: "--oa-chart-2" },
+  { key: "cacheWriteTokens", color: "--oa-chart-3" },
+  { key: "outputTokens", color: "--oa-chart-4" },
+] as const satisfies ReadonlyArray<{ key: SeriesKey; color: string }>;
 
-const seriesFocus = {
-  emphasis: { focus: "series" },
-  blur: { itemStyle: { opacity: 0.2 } },
-} as const;
+const CSS_VARIABLES = [
+  ...SERIES.map(({ color }) => color),
+  "--vscode-descriptionForeground",
+  "--vscode-sideBar-border",
+  "--vscode-list-hoverBackground",
+  "--token-chart-font-size",
+] as const;
 
-function colorMark(color: string): string {
-  return `<span style="display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:50%;background-color:${color};vertical-align:middle"></span>`;
-}
+const BAR_RADIUS = 3;
 
-function formatDay(value: Date) {
-  return `${value.getUTCMonth() + 1}/${value.getUTCDate()}`;
+function seriesLabel(key: SeriesKey) {
+  if (key === "inputTokens") return t("输入");
+  if (key === "cacheReadTokens") return t("缓存读取");
+  if (key === "cacheWriteTokens") return t("缓存写入");
+  return t("输出");
 }
 
 function pad(value: number) {
@@ -47,155 +49,109 @@ function formatAxisLabel(bucketStartMs: number, granularity: TokenUsageGranulari
   const value = new Date(bucketStartMs);
   if (granularity === "minute") return `${pad(value.getHours())}:${pad(value.getMinutes())}`;
   if (granularity === "hour") return `${pad(value.getHours())}:00`;
-  const day = value.getUTCDay();
-  if (day === 6) return t("周六");
-  if (day === 0) return t("周日");
-  return formatDay(value);
+  return `${value.getUTCMonth() + 1}/${value.getUTCDate()}`;
 }
 
 function formatTooltipTime(bucketStartMs: number, granularity: TokenUsageGranularity) {
   const value = new Date(bucketStartMs);
-  if (granularity === "day") return formatDay(value);
-  const time = `${pad(value.getHours())}:${pad(value.getMinutes())}`;
-  return `${value.getMonth() + 1}/${value.getDate()} ${time}`;
+  if (granularity === "day") return `${value.getUTCMonth() + 1}/${value.getUTCDate()}`;
+  return `${value.getMonth() + 1}/${value.getDate()} ${pad(value.getHours())}:${pad(value.getMinutes())}`;
 }
 
-function totalTokens(day: DailyTokenUsage) {
-  return day.inputTokens + day.cacheReadTokens + day.cacheWriteTokens + day.outputTokens;
+function totalTokens(bucket: DailyTokenUsage) {
+  return SERIES.reduce((sum, { key }) => sum + bucket[key], 0);
 }
 
-export function DailyTokenUsageChart({
-  data,
-  granularity,
-}: {
-  data: DailyTokenUsage[];
-  granularity: TokenUsageGranularity;
-}) {
+function swatch(color: string) {
+  return `<span style="display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:2px;background:var(${color});vertical-align:middle"></span>`;
+}
+
+export function DailyTokenUsageChart({ data, granularity }: { data: DailyTokenUsage[]; granularity: TokenUsageGranularity }) {
+  const theme = useCssVariables(CSS_VARIABLES);
+  const [hidden, setHidden] = useState<SeriesKey[]>([]);
   const [hovered, setHovered] = useState(false);
-  const { theme } = useSettingsStore();
-  const axisColor = theme === "default-light" ? "#637183" : "#a3b0c0";
-  const maximumTotal = data.reduce((maximum, day) => Math.max(maximum, totalTokens(day)), 0);
-  const axisMaximum = Math.max(1, maximumTotal * 1.12);
-  const nonZeroTotals = data.map(totalTokens).filter((total) => total !== 0);
-  const averageLevel = nonZeroTotals.length === 0
-    ? 0
-    : nonZeroTotals.reduce((sum, total) => sum + total, 0) / nonZeroTotals.length;
 
-  const option = useMemo<EChartsCoreOption>(() => ({
-    animationDuration: 450,
-    animationEasing: "cubicOut",
-    grid: { top: 54, right: 12, bottom: 30, left: 64 },
-    legend: { top: 0, left: 0, textStyle: { color: axisColor }, itemWidth: 10, itemHeight: 10 },
-    tooltip: {
-      trigger: "axis",
-      confine: true,
-      backgroundColor: "var(--vscode-editorHoverWidget-background)",
-      borderColor: "var(--vscode-editorHoverWidget-border)",
-      textStyle: { color: "var(--vscode-foreground)", fontFamily: "PingFang-Medium" },
-      extraCssText: "border-radius: 8px; box-shadow: 0 12px 32px rgb(0 0 0 / 30%); font-size: var(--daily-token-tooltip-font-size); line-height: 1.5;",
-      axisPointer: {
-        type: "shadow",
-        shadowStyle: { color: "rgba(139, 148, 158, 0.14)" },
-      },
-      formatter: (params: unknown) => {
-        const first = (params as TooltipItem[])[0];
-        const day = first ? data[first.dataIndex] : undefined;
-        if (!day) return "";
-        return [
-          formatTooltipTime(day.bucketStartMs, granularity),
-          `${t("总请求")}：${formatCompactInteger(totalTokens(day))}`,
-          `${colorMark(seriesColors.input)}${t("输入（非缓存）")}：${formatCompactInteger(day.inputTokens)}`,
-          `${colorMark(seriesColors.cacheRead)}${t("缓存输入")}：${formatCompactInteger(day.cacheReadTokens)}`,
-          `${colorMark(seriesColors.cacheWrite)}${t("缓存写入")}：${formatCompactInteger(day.cacheWriteTokens)}`,
-          `${colorMark(seriesColors.output)}${t("模型输出")}：${formatCompactInteger(day.outputTokens)}`,
-        ].join("<br/>");
-      },
-    },
-    xAxis: {
-      type: "category",
-      data: data.map(({ bucketStartMs }) => bucketStartMs),
-      axisTick: { show: false },
-      axisLine: { lineStyle: { color: "rgba(139, 148, 158, 0.32)" } },
-      axisLabel: {
-        interval: "auto",
-        hideOverlap: true,
-        formatter: (_value: string, index: number) => formatAxisLabel(data[index].bucketStartMs, granularity),
-        color: axisColor,
-        fontFamily: "HFKos",
-        margin: 14,
-      },
-    },
-    yAxis: {
-      type: "value",
-      show: true,
-      name: "Token",
-      nameGap: 10,
-      nameTextStyle: { color: axisColor },
-      axisLabel: { color: axisColor, hideOverlap: true, formatter: (value: number) => formatCompactInteger(value) },
-      splitNumber: 3,
-      splitLine: { lineStyle: { color: theme === "default-light" ? "#e3e8ee" : "#33404d" } },
-      min: 0,
-      minInterval: 1,
-      max: axisMaximum,
-    },
-    series: [
-      {
-        name: t("输入（非缓存）"),
-        type: "bar",
-        stack: "tokens",
-        data: data.map(({ inputTokens }) => inputTokens),
-        barMaxWidth: 18,
-        itemStyle: { color: seriesColors.input },
-        ...seriesFocus,
-      },
-      {
-        name: t("缓存输入"),
-        type: "bar",
-        stack: "tokens",
-        data: data.map(({ cacheReadTokens }) => cacheReadTokens),
-        barMaxWidth: 18,
-        itemStyle: { color: seriesColors.cacheRead },
-        ...seriesFocus,
-      },
-      {
-        name: t("缓存写入"),
-        type: "bar",
-        stack: "tokens",
-        data: data.map(({ cacheWriteTokens }) => cacheWriteTokens),
-        barMaxWidth: 18,
-        itemStyle: { color: seriesColors.cacheWrite },
-        ...seriesFocus,
-      },
-      {
-        name: t("模型输出"),
-        type: "bar",
-        stack: "tokens",
-        data: data.map(({ outputTokens }) => outputTokens),
-        barMaxWidth: 18,
-        barGap: "-100%",
-        itemStyle: { color: seriesColors.output, borderRadius: [2, 2, 0, 0] },
-        markLine: {
-          silent: true,
-          symbol: "none",
-          lineStyle: { color: levelLineColor, opacity: hovered ? 1 : 0, type: "dashed", width: 2 },
-          label: {
-            show: hovered,
-            position: "insideStartTop",
-            formatter: t("平均"),
-            color: levelLineColor,
-            distance: 8,
-          },
-          data: [{ yAxis: averageLevel }],
+  const option = useMemo<EChartsCoreOption | null>(() => {
+    if (!theme) return null;
+    const fontSize = Number.parseFloat(theme["--token-chart-font-size"]);
+    const muted = theme["--vscode-descriptionForeground"];
+    const hairline = theme["--vscode-sideBar-border"];
+    // Round only the top-most non-empty segment of each stacked bar.
+    const visible = SERIES.filter(({ key }) => !hidden.includes(key));
+    const totals = data.map(totalTokens).filter((total) => total > 0);
+    const average = totals.length ? totals.reduce((sum, total) => sum + total, 0) / totals.length : 0;
+    const topSeries = data.map((bucket) => visible.reduce((top, { key }, index) => bucket[key] > 0 ? index : top, -1));
+    return {
+      animationDuration: 300,
+      animationEasing: "cubicOut",
+      grid: { top: 8, right: 0, bottom: 0, left: 0 },
+      tooltip: {
+        trigger: "axis",
+        confine: true,
+        backgroundColor: "var(--vscode-editorHoverWidget-background)",
+        borderColor: "var(--vscode-editorHoverWidget-border)",
+        textStyle: { color: "var(--vscode-foreground)" },
+        extraCssText: "border-radius: var(--oa-overlay-radius); box-shadow: var(--oa-dropdown-shadow); font-size: var(--token-chart-font-size); line-height: 1.6;",
+        axisPointer: { type: "shadow", shadowStyle: { color: theme["--vscode-list-hoverBackground"] } },
+        formatter: (params: unknown) => {
+          const first = (params as Array<{ dataIndex: number }>)[0];
+          if (!first || !data[first.dataIndex]) return "";
+          const bucket = data[first.dataIndex];
+          return [
+            `${formatTooltipTime(bucket.bucketStartMs, granularity)} · ${formatCompactInteger(totalTokens(bucket))}`,
+            ...[...SERIES].reverse().map(({ key, color }) => `${swatch(color)}${seriesLabel(key)}  ${formatCompactInteger(bucket[key])}`),
+          ].join("<br/>");
         },
-        ...seriesFocus,
       },
-    ],
-  }), [averageLevel, axisMaximum, data, granularity, hovered, axisColor, theme]);
+      xAxis: {
+        type: "category",
+        data: data.map(({ bucketStartMs }) => bucketStartMs),
+        axisTick: { show: false },
+        axisLine: { lineStyle: { color: hairline } },
+        axisLabel: {
+          hideOverlap: true,
+          color: muted,
+          fontSize,
+          margin: 10,
+          formatter: (_value: string, index: number) => formatAxisLabel(data[index].bucketStartMs, granularity),
+        },
+      },
+      yAxis: {
+        type: "value",
+        min: 0,
+        splitNumber: 3,
+        axisLabel: { color: muted, fontSize, formatter: (value: number) => value === 0 ? "" : formatCompactInteger(value) },
+        splitLine: { lineStyle: { color: hairline } },
+      },
+      series: visible.map(({ key, color }, seriesIndex) => ({
+        name: seriesLabel(key),
+        type: "bar",
+        stack: "tokens",
+        barMaxWidth: 16,
+        itemStyle: { color: theme[color] },
+        emphasis: { disabled: true },
+        markLine: hovered && average > 0 && seriesIndex === visible.length - 1 ? {
+          silent: true, symbol: "none", data: [{ yAxis: average }],
+          lineStyle: { color: muted, type: "dashed" }, label: { formatter: t("平均"), position: "insideStartTop" },
+        } : undefined,
+        data: data.map((bucket, index) => ({
+          value: bucket[key],
+          itemStyle: topSeries[index] === seriesIndex ? { borderRadius: [BAR_RADIUS, BAR_RADIUS, 0, 0] } : undefined,
+        })),
+      })),
+    };
+  }, [data, granularity, theme, hidden, hovered]);
 
-  return <EChart
-    option={option}
-    className={styles.root}
-    onMouseEnter={() => setHovered(true)}
-    onMouseLeave={() => setHovered(false)}
-  />;
+  const legend = <div className={styles.legend}>
+    {SERIES.map(({ key, color }) => <button key={key} type="button" aria-pressed={!hidden.includes(key)}
+      onClick={() => setHidden((current) => current.includes(key) ? current.filter((id) => id !== key) : [...current, key])}>
+      <i style={{ background: `var(${color})` }} />{seriesLabel(key)}
+    </button>)}
+  </div>;
+
+  return <ChartSection title={t("Token 用量")} aside={legend}>
+    <div className={styles.root}>
+      {option && <EChart option={option} className={styles.chart} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} />}
+    </div>
+  </ChartSection>;
 }

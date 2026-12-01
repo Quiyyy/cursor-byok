@@ -24,7 +24,7 @@ Development, documentation, issues, and releases are maintained in **[Quiyyy/cur
 - **Model connections:** OpenAI Responses, OpenAI Chat Completions, and Anthropic Messages compatible endpoints; custom headers, reasoning settings, and request parameters.
 - **Account connections:** built-in Codex, Grok, and Google integrations, model synchronization, account status, and credential renewal where supported.
 - **Model management:** add, edit, duplicate into a draft, group, reorder, and test models. Model configuration and tests do not require enabling Cursor takeover.
-- **Cursor takeover:** a global sidebar switch controls the local integration. Enable it after completing certificate preparation; switching it off restores the native entry files and removes the managed local proxy configuration.
+- **Cursor takeover:** the **Cursor** switch at the bottom of the sidebar controls the local integration. Enable it after completing certificate preparation; switching it off restores the native entry files and removes the managed local proxy configuration.
 - **Usage and diagnostics:** call history, token usage, cache statistics, estimated cost, and daily activity.
 - **Desktop app:** Windows, macOS, and Linux; Chinese, English, and Portuguese; light and dark themes.
 
@@ -33,22 +33,22 @@ Model requests go to the providers you choose. Model API charges and account per
 ## Quick start
 
 1. Download the appropriate package from [Releases](https://github.com/Quiyyy/cursor-byok/releases).
-2. Open **Model management → Add model** to configure an API endpoint, key, and model ID, or open **Accounts & connections** to connect an account and select models in its catalog.
-3. Save and test the model. For account-based models, save the catalog selection so they appear in Model management.
-4. Turn on **Cursor takeover** in the upper-left corner. If certificate preparation is required, follow the application’s instructions, refresh its status, then enable takeover.
+2. Open **Model → Add** to configure an API endpoint, key, and model ID, or open **Plugins** to connect an account and select models in its catalog.
+3. Save and test the model. For account-based models, save the catalog selection so they appear on the **Model** page.
+4. Turn on **Cursor** above **Settings** in the sidebar. If certificate preparation is required, follow the application’s instructions, refresh its status, then enable takeover.
 5. Keep Cursor BYOK running. Fully restart Cursor after the initial setup, open a new conversation, and select the configured model. Cursor’s **Auto** option does not select your BYOK models.
 
 Updates are distributed through this repository’s releases. If an existing installation uses another update channel, install a package from this repository once before relying on in-app updates.
 
-The screenshots show the current source tree in demonstration mode; released packages may have an earlier interface. All screenshot data is synthetic.
+The screenshots use demo data from the current source tree. On Windows and Linux, the title bar pairs an outline arch with the Cursor BYOK name. A gray highlight marks the current page. The Cursor switch turns blue when takeover is on.
 
 ## Models and accounts
 
-![Model management](./images/models-en.png)
+![Model list](./images/models-en.png)
 
 Model names can be edited directly. Common operations remain in the row; grouping and ordering options are available in the page’s **⋯** menu. Advanced model parameters are collapsed by default.
 
-![Account connections](./images/accounts-en.png)
+![Account connections on the Plugins page](./images/accounts-en.png)
 
 Account management and the model catalog share one dialog. Catalog selections take effect when saved. Credentials that have been revoked by a provider require signing in again.
 

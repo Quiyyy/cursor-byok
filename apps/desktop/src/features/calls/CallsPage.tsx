@@ -6,6 +6,10 @@ import styles from "./CallsPage.module.scss";
 import { PageActions } from "../../shell/PageActions";
 import { TextInput } from "../../shared/ui/FormControls";
 import { Select } from "../../shared/ui/Select";
+import { TextTabs } from "../../shared/ui/TextTabs";
+import { Icon } from "../../shared/ui/Icon";
+import { refreshLineIcon, searchIcon } from "../../shared/ui/icons";
+import controls from "../../shared/ui/Controls.module.scss";
 import { CallDetailDialog } from "./CallDetailDialog";
 
 const CALL_REFRESH_INTERVAL_MS = 2_000;
@@ -14,6 +18,7 @@ export function CallsPage() {
   const { calls, loaded, error } = useCallsStore();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
+  const [showFilters, setShowFilters] = useState(false);
   const [source, setSource] = useState("all");
   const [selectedCall, setSelectedCall] = useState<string | null>(null);
   const filtered = calls.filter((call) => (status === "all" || call.status === status)
@@ -49,11 +54,15 @@ export function CallsPage() {
         : t("没有匹配的调用记录");
 
   const content = <div className={styles.page}>
-    <span className={styles.scope}>{t("筛选范围：最近加载的 {count} 条记录（最多 200 条）", { count: calls.length })}</span>
     <CallTable key={`${query}:${status}:${source}`} calls={filtered} emptyText={emptyText} onDetails={(call) => setSelectedCall(call.call_id)} />
   </div>;
   return <>
-    <PageActions position="filters"><div className={styles.filters}>
+    <PageActions>
+      <TextTabs ariaLabel={t("调用筛选")} options={[{ value: "all", label: t("全部") }, { value: "failed", label: t("失败") }]} value={status} onChange={setStatus} />
+      <button className={controls.iconButton} type="button" aria-label={t("筛选")} aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}><Icon icon={searchIcon} /></button>
+      <button className={controls.iconButton} type="button" aria-label={t("刷新")} onClick={() => void callsStore.refreshCalls()}><Icon icon={refreshLineIcon} /></button>
+    </PageActions>
+    {showFilters && <PageActions position="filters"><div className={styles.filters}>
       <TextInput value={query} onChange={(event) => setQuery(event.target.value)} aria-label={t("搜索模型、错误或调用 ID")} placeholder={t("搜索模型、错误或调用 ID")} />
       <Select value={source} onChange={setSource} ariaLabel={t("调用来源")} options={[
         { value: "all", label: t("全部来源") },
@@ -66,8 +75,8 @@ export function CallsPage() {
         { value: "all", label: t("全部状态") }, { value: "failed", label: t("失败") },
         { value: "completed", label: t("成功") }, { value: "running", label: t("进行中") }, { value: "cancelled", label: t("已取消") },
       ]} />
-    </div></PageActions>
-    <PageContent fixed title={t("调用记录")} contentClassName={styles.pageContent} sections={[{ key: "calls", estimatedHeight: 720, content }]} />
+    </div></PageActions>}
+    <PageContent fixed title={t("调用")} contentClassName={styles.pageContent} sections={[{ key: "calls", estimatedHeight: 720, content }]} />
     <CallDetailDialog callId={selectedCall} onClose={() => setSelectedCall(null)} />
   </>;
 }

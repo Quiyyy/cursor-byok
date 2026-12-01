@@ -21,7 +21,7 @@ export function CallDetailDialog({ callId, onClose }: { callId: string | null; o
     return () => { active = false; };
   }, [callId]);
   const current = detail?.call.call_id === callId ? detail : null;
-  return <Modal fullHeight open={callId !== null} title={current?.call.display_name ?? t("调用详情")} onClose={onClose} closeLabel={t("关闭")}
+  return <Modal drawer open={callId !== null} title={current?.call.display_name ?? t("调用详情")} onClose={onClose} closeLabel={t("关闭")}
     banner={current?.call.error_message ? <p role="alert" className={styles.detailError}>{t("错误：{error}", { error: current.call.error_message })}</p> : undefined}
     secondaryAction={<Button onClick={() => { if (callId) void callsStore.openCallDetails(callId); }}>{t("在独立窗口中打开")}</Button>}>
     {error ? <p role="alert">{error}</p> : current ? <CallDetails detail={current} onOpenSettings={() => { onClose(); navigate("/settings"); }} /> : <p>{t("正在加载调用详情…")}</p>}

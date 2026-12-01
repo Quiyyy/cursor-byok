@@ -44,17 +44,17 @@ for (const takeoverEnabled of [false, true]) {
     expect(overview.metrics.failed_calls).toBe(1);
     expect(overview.metrics.successful_calls).toBe(0);
 
-    await page.getByRole("link", { name: "运行概览", exact: true }).click();
+    await page.getByRole("link", { name: "概览", exact: true }).click();
     // Reload also proves that the result is derived from persisted calls, not a local test badge.
     await page.reload();
-    await expect(page.getByRole("button", { name: "刷新", exact: true })).toBeEnabled();
+    await expect(page.getByRole("radio", { name: "30 天", exact: true })).toBeEnabled();
     await expect(page.getByText("快速开始", { exact: true })).toBeVisible();
     await expect(page.getByText("建议验证", { exact: true })).toBeVisible();
     await expect(page.getByText("已验证", { exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "不再提示", exact: true }).click();
     await expect(page.getByText("快速开始", { exact: true })).toHaveCount(0);
     await page.reload();
-    await expect(page.getByRole("button", { name: "刷新", exact: true })).toBeEnabled();
+    await expect(page.getByRole("radio", { name: "30 天", exact: true })).toBeEnabled();
     await expect(page.getByText("快速开始", { exact: true })).toHaveCount(0);
   });
 }
@@ -93,7 +93,7 @@ test("quick start uses unfiltered successful calls and updates after clearing st
       base_url: "http://127.0.0.1:1/v1", api_key: "fixture", tooltip_data: "test",
     }] } });
     expect(created.ok()).toBeTruthy();
-    await page.getByRole("link", { name: "运行概览", exact: true }).click();
+    await page.getByRole("link", { name: "概览", exact: true }).click();
     await page.reload();
     await expect(page.getByText("已验证", { exact: true })).toBeVisible();
     await expect(page.getByText("未开启", { exact: true })).toBeVisible();
@@ -119,23 +119,24 @@ test("quick start uses unfiltered successful calls and updates after clearing st
     await page.getByRole("button", { name: "应用", exact: true }).click();
     await expect(callCount).toContainText("0");
     await expect(page.getByText("快速开始", { exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "自定义", exact: true }).click();
     await page.getByRole("button", { name: "刷新", exact: true }).click();
-    await expect(page.getByRole("button", { name: "刷新", exact: true })).toBeEnabled();
+    await expect(page.getByRole("radio", { name: "30 天", exact: true })).toBeEnabled();
     await expect(page.getByText("快速开始", { exact: true })).toHaveCount(0);
     await page.reload();
-    await expect(page.getByRole("button", { name: "刷新", exact: true })).toBeEnabled();
+    await expect(page.getByRole("radio", { name: "30 天", exact: true })).toBeEnabled();
     await expect(page.getByText("快速开始", { exact: true })).toHaveCount(0);
 
     // Clearing persisted evidence must invalidate both the chart and onboarding queries.
-    await page.getByRole("link", { name: "系统设置", exact: true }).click();
-    await page.getByRole("button", { name: "观测与存储", exact: true }).click();
+    await page.getByRole("link", { name: "设置", exact: true }).click();
+    await page.getByRole("button", { name: "数据", exact: true }).click();
     await page.getByRole("button", { name: "清理存储空间", exact: true }).click();
     await page.getByRole("button", { name: "清理范围", exact: true }).click();
     await page.getByRole("option", { name: "清理全部统计数据", exact: true }).click();
     await page.getByRole("button", { name: "确认清理", exact: true }).click();
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
     await expect.poll(async () => (await (await app.api.get("/__byok-api__/api/overview")).json()).metrics.successful_calls).toBe(0);
-    await page.getByRole("link", { name: "运行概览", exact: true }).click();
+    await page.getByRole("link", { name: "概览", exact: true }).click();
     await expect(page.getByText("建议验证", { exact: true })).toBeVisible();
   } finally {
     upstream.closeAllConnections();
@@ -260,6 +261,7 @@ test("calls table fits inside 820x558 without clipping and supports source filte
   await expect(page.getByRole("columnheader", { name: "操作", exact: true })).toBeInViewport({ ratio: 1 });
   await expect(page.getByText("Rate limit exceeded", { exact: true })).toBeVisible();
 
+  await page.getByRole("button", { name: "筛选", exact: true }).click();
   await page.getByRole("button", { name: "调用来源", exact: true }).click();
   await page.getByRole("option", { name: "External API", exact: true }).click();
   await expect(page.getByText("没有匹配的调用记录", { exact: true })).toBeVisible();
@@ -274,4 +276,30 @@ test("calls table fits inside 820x558 without clipping and supports source filte
   await detailDialog.getByRole("tab", { name: "请求", exact: true }).click();
   await detailDialog.getByRole("button", { name: "前往系统设置", exact: true }).click();
   await expect(page).toHaveURL(/#\/settings$/);
+});
+
+test("overview matches the preview navigation and chart layout at both desktop sizes", async ({ page, app }) => {
+  await page.addInitScript(() => localStorage.setItem("byok.onboarding.dismissed", "1"));
+  await page.goto(`${app.origin}/__byok-api__/#/`);
+  const nav = page.getByRole("navigation", { name: "主菜单" });
+  await expect(nav.getByRole("link")).toHaveText(["概览", "调用", "模型", "插件"]);
+  const currentPage = nav.getByRole("link", { name: "概览", exact: true });
+  await expect(currentPage).toHaveAttribute("aria-current", "page");
+  const labelColor = await currentPage.evaluate((link) => getComputedStyle(link).color);
+  await expect(currentPage.locator("svg")).toHaveCSS("color", labelColor);
+  const ranges = page.getByRole("radiogroup", { name: "概览时间范围" });
+  await expect(ranges.getByRole("radio")).toHaveText(["1 小时", "24 小时", "7 天", "30 天"]);
+  await expect(ranges.getByRole("radio", { name: "30 天" })).toBeChecked();
+  const title = page.getByRole("heading", { name: "Token 用量" });
+  const legendItem = page.getByRole("button", { name: "缓存读取", exact: true });
+  for (const [width, height] of [[820, 558], [1280, 800]]) {
+    await page.setViewportSize({ width, height });
+    const [navItem, takeover, settings, heading, legend] = await Promise.all([
+      nav.getByRole("link").last(), page.getByRole("switch", { name: "Cursor 接管" }),
+      page.getByRole("link", { name: "设置" }), title, legendItem,
+    ].map((item) => item.boundingBox()));
+    expect(takeover.y).toBeGreaterThan(navItem.y + navItem.height);
+    expect(settings.y).toBeGreaterThan(takeover.y);
+    expect(Math.abs(heading.y + heading.height / 2 - legend.y - legend.height / 2)).toBeLessThan(2);
+  }
 });

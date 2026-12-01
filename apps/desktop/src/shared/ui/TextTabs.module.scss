@@ -1,0 +1,26 @@
+@use "../../styles/typography" as type;
+
+.root {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+
+  button {
+    height: 28px;
+    padding: 0;
+    color: var(--vscode-descriptionForeground);
+    font-size: type.$font-size-base;
+    white-space: nowrap;
+    background: transparent;
+    border: 0;
+
+    &:hover {
+      color: var(--vscode-foreground);
+    }
+
+    &[aria-checked="true"] {
+      color: var(--vscode-foreground);
+      font-weight: 600;
+    }
+  }
+}

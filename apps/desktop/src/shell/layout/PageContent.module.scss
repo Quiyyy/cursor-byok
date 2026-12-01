@@ -21,11 +21,11 @@
 .title {
   position: absolute;
   z-index: 21;
-  top: calc(var(--window-safe-top) + 15px);
+  top: calc(var(--window-safe-top) + var(--app-toolbar-height) + 14px);
+  transform: translateY(-150%);
   left: max(var(--app-page-padding), calc((100% - var(--app-page-max-width)) / 2));
   margin: 0;
-  padding-left:0;
-  font-size: type.$font-size-base;
+  font-size: type.$font-size-lg;
   font-weight: 600;
   -webkit-user-select: none;
   user-select: none;

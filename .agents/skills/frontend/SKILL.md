@@ -36,7 +36,8 @@ Build on the components and theme system already present in `apps/desktop`. Pres
 - Keep the main scroll viewport full-height and `position: relative`; place the page title and action region absolutely over it.
 - Reserve the absolute title/action region with `padding-top` on the scroll content, never by shortening or offsetting the scroll viewport itself.
 - Keep the flat sidebar fixed and reserve it with the content area's `margin-left`. Separate regions with subtle borders; do not reintroduce a surrounding sidebar Card.
-- Keep the global Cursor takeover switch above navigation. Its state follows the server response, and switching it off executes directly without a confirmation dialog.
+- Indicate the current sidebar page with a neutral selection background. Its icon inherits the text color in light and dark themes. Display plugin-provided icons in their original colors.
+- Keep the global Cursor takeover switch in the sidebar footer above Settings. The on state uses the blue accent. Its state follows the server response, and switching it off executes directly without a confirmation dialog.
 - Do not use child or section padding to create external spacing. Use flex/grid gaps between siblings and margins or fixed offsets at container boundaries; the scroll-content top padding is reserved only for its absolute title/action overlay.
 - Use a vertical flex layout with these invariants:
   - Header: `flex: 0 0 auto`.
@@ -44,7 +45,7 @@ Build on the components and theme system already present in `apps/desktop`. Pres
   - Content: `flex: 1 1 auto`, `min-height: 0`, and `overflow: hidden`.
 - Keep Header and Footer outside the scroll viewport. They must never grow or shrink with content.
 - Apply macOS, Windows, and Linux window-corner safe-area variables only to edge chrome that can enter native rounded corners.
-- Keep macOS traffic-light space and the top fixed drag strip free of interactive controls.
+- Keep macOS traffic-light space and the top fixed drag strip free of interactive controls. On Windows and Linux align the unframed arch and the Cursor BYOK wordmark with the two navigation columns. Keep the entire title-bar identity draggable.
 - Avoid decorative brand text and explanatory copy when it does not help the user perform an action or interpret state.
 
 ## Typography

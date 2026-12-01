@@ -3,9 +3,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import Sortable from "sortablejs";
 import type { Model, ModelSettings, PluginModelDescriptor } from "../../shared/api";
 import { InlineContextWindow } from "./InlineContextWindow";
-import { Card } from "../../shared/ui/Card";
 import { Icon } from "../../shared/ui/Icon";
-import { chevronDownIcon, chevronRightIcon, claudeIcon, dragIcon, editIcon, openAiIcon } from "../../shared/ui/icons";
+import { chevronDownIcon, chevronRightIcon, claudeIcon, gripIcon, pencilIcon, playIcon, openAiIcon } from "../../shared/ui/icons";
 import { sourceIcon } from "../../shared/ui/workbenchIcons";
 import { TooltipTrigger } from "../../shared/ui/TooltipTrigger";
 import { Button } from "../../shared/ui/Button";
@@ -46,7 +45,7 @@ type CursorModelCardsProps = {
   onGroupSettings: (group: CursorModelGroup) => void;
 };
 
-type ModelGridProps = Omit<CursorModelCardsProps, "grouping" | "pluginModels" | "onTestPluginModel" | "onPluginSettings"> & {
+type SortableModelListProps = Omit<CursorModelCardsProps, "grouping" | "pluginModels" | "onTestPluginModel" | "onPluginSettings"> & {
   sortable: boolean;
 };
 
@@ -67,7 +66,7 @@ export function cursorModelGroups(models: Model[], grouping: Exclude<CursorModel
 export function CursorModelCards(props: CursorModelCardsProps & { sortable?: boolean }) {
   const canSort = props.sortable ?? true;
   const builtins = props.models.length === 0 ? null : props.grouping === "flat"
-    ? <ModelGrid {...props} sortable={canSort} />
+    ? <SortableModelList {...props} sortable={canSort} />
     : <>
       {cursorModelGroups(props.models, props.grouping).map((group) => <CollapsibleGroup
         key={group.key}
@@ -169,7 +168,8 @@ function CollapsibleGroup({ label, icon, iconSrc, count, defaultOpen = true, onS
   </section>;
 }
 
-function ModelListRow({ model, disabled, testing, result, onTest, onEdit, contextControl, defaultControl, isDefault, onClearDefault, onDuplicate, onDelete }: {
+function ModelListRow({ model, disabled, testing, result, onTest, onEdit, contextControl, defaultControl, isDefault, onClearDefault, onDuplicate, onDelete, sortable = false }: {
+  sortable?: boolean;
   model: Model;
   disabled: boolean;
   testing: boolean;
@@ -183,7 +183,10 @@ function ModelListRow({ model, disabled, testing, result, onTest, onEdit, contex
   onDuplicate: () => void;
   onDelete: () => void;
 }) {
-  return <div className={styles.modelRow}>
+  return <div className={styles.modelRow} data-model-hash={model.model_hash}>
+    {sortable && <button type="button" className={styles.sortHandle} disabled={disabled} aria-label={t("拖动排序")} title={t("拖动排序")}>
+      <Icon icon={gripIcon} size="1.15em" />
+    </button>}
     <div className={styles.modelRowName}>
       <button className={styles.modelNameButton} title={model.display_name} disabled={disabled || testing} onClick={onEdit}>{model.display_name}</button>
       <span className={styles.modelRowModelId} title={model.model_id}>{model.model_id}</span>
@@ -191,9 +194,9 @@ function ModelListRow({ model, disabled, testing, result, onTest, onEdit, contex
     {contextControl}
     <CursorModelTestResult compact state={result} testing={testing} />
     <div className={styles.modelCardActions}>
-      <Button variant="ghost" size="small" disabled={disabled && !testing} onClick={onTest}>{testing ? t("取消测试") : t("测试")}</Button>
+      <TooltipTrigger label={testing ? t("取消测试") : t("测试")}><Button variant="ghost" size="small" aria-label={testing ? t("取消测试") : t("测试")} disabled={disabled && !testing} onClick={onTest}><Icon icon={playIcon} size="1.1em" /></Button></TooltipTrigger>
       {defaultControl}
-      <TooltipTrigger label={t("编辑连接")}><Button variant="ghost" size="small" className={styles.editAction} aria-label={t("编辑连接")} disabled={disabled || testing} onClick={onEdit}><Icon icon={editIcon} size="1.1em" /></Button></TooltipTrigger>
+      <TooltipTrigger label={t("编辑连接")}><Button variant="ghost" size="small" className={styles.editAction} aria-label={t("编辑连接")} disabled={disabled || testing} onClick={onEdit}><Icon icon={pencilIcon} size="1.1em" /></Button></TooltipTrigger>
       <ActionMenu iconOnly label={t("更多")} disabled={disabled || testing} items={[
         ...(isDefault ? [{ id: "clear-default", label: t("取消默认"), onSelect: onClearDefault }] : []),
         { id: "duplicate", label: t("复制为新模型"), onSelect: onDuplicate },
@@ -220,13 +223,13 @@ function PluginModelRow({ model, disabled, testing, result, onTest, contextContr
     {contextControl}
     <CursorModelTestResult compact state={result} testing={testing} />
     <div className={styles.modelCardActions}>
-      <Button variant="ghost" size="small" disabled={disabled && !testing} onClick={onTest}>{testing ? t("取消测试") : t("测试")}</Button>
+      <TooltipTrigger label={testing ? t("取消测试") : t("测试")}><Button variant="ghost" size="small" aria-label={testing ? t("取消测试") : t("测试")} disabled={disabled && !testing} onClick={onTest}><Icon icon={playIcon} size="1.1em" /></Button></TooltipTrigger>
       {defaultControl}
     </div>
   </div>;
 }
 
-function ModelGrid(props: ModelGridProps) {
+function SortableModelList(props: SortableModelListProps) {
   const {
   models,
   sortable: sortableEnabled,
@@ -251,7 +254,7 @@ function ModelGrid(props: ModelGridProps) {
     sortable.current = Sortable.create(grid.current, {
       animation: 160,
       dataIdAttr: "data-model-hash",
-      draggable: `.${styles.modelCard}`,
+      draggable: `.${styles.modelRow}`,
       handle: `.${styles.sortHandle}`,
       ghostClass: styles.sortGhost,
       chosenClass: styles.sortChosen,
@@ -289,45 +292,23 @@ function ModelGrid(props: ModelGridProps) {
     sortable.current?.sort(models.map((model) => model.model_hash), false);
   }, [disabled, models]);
 
-  return <div ref={grid} className={styles.modelGrid}>
-    {models.map((model) => {
-      const result = testResults.get(model.model_hash);
-      const testing = testingModelHashes.has(model.model_hash);
-      const isDefault = props.defaultModelId === model.model_hash;
-      return <Card className={styles.modelCard} data-model-hash={model.model_hash} key={model.model_hash}>
-        <div className={styles.modelCardContent}>
-          <div className={styles.modelCardTop}>
-            <div className={styles.modelCardHeaderLeft}>
-              {sortableEnabled && <button type="button" className={styles.sortHandle} disabled={disabled} aria-label={t("拖动排序")} title={t("拖动排序")} onClick={(event) => event.stopPropagation()}>
-                <Icon icon={dragIcon} size="1.15em" />
-              </button>}
-              <div className={styles.modelCardName}>
-                <span className={styles.modelCardNameText} title={model.display_name}>{model.display_name}</span>
-                <span className={styles.modelCardModelId} title={model.model_id}>{model.model_id}</span>
-              </div>
-            </div>
-            <span className={styles.modelTypeBadge}>
-              <Icon icon={model.type === "anthropic" ? claudeIcon : openAiIcon} />
-              {model.type === "anthropic" ? "Anthropic" : "OpenAI"}
-            </span>
-          </div>
-          {(result || testing) && <div className={styles.modelCardTest}>
-            <CursorModelTestResult state={result} testing={testing} />
-          </div>}
-          {contextControl(props, model.model_hash)}
-          <div className={styles.modelCardActions}>
-            <Button size="small" disabled={disabled && !testing} onClick={() => onTest(model)}>{testing ? t("取消测试") : t("测试")}</Button>
-            {defaultControl(props, model.model_hash)}
-            <Button size="small" disabled={disabled || testing} onClick={() => onEdit(model)}>{t("编辑连接")}</Button>
-            <ActionMenu iconOnly label={t("更多")} disabled={disabled || testing} items={[
-              ...(isDefault ? [{ id: "clear-default", label: t("取消默认"), onSelect: () => props.onSetDefault("") }] : []),
-              { id: "duplicate", label: t("复制为新模型"), onSelect: () => onDuplicate(model) },
-              { id: "delete", label: t("删除"), onSelect: () => onDelete(model) },
-            ]} />
-          </div>
-        </div>
-      </Card>;
-    })}
+  return <div ref={grid} className={styles.modelCollection}>
+    {models.map((model) => <ModelListRow
+      key={model.model_hash}
+      model={model}
+      sortable={sortableEnabled}
+      disabled={disabled}
+      testing={testingModelHashes.has(model.model_hash)}
+      result={testResults.get(model.model_hash)}
+      onTest={() => onTest(model)}
+      onEdit={() => onEdit(model)}
+      contextControl={contextControl(props, model.model_hash)}
+      defaultControl={defaultControl(props, model.model_hash)}
+      isDefault={props.defaultModelId === model.model_hash}
+      onClearDefault={() => props.onSetDefault("")}
+      onDuplicate={() => onDuplicate(model)}
+      onDelete={() => onDelete(model)}
+    />)}
   </div>;
 }
 

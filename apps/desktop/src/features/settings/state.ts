@@ -10,7 +10,7 @@ export const DEFAULT_TOKEN_PRICING: TokenPricingSettings = {
 };
 const savedTheme = (): ThemeId => {
   const value = localStorage.getItem("cursor-byok.theme");
-  return isThemeId(value) ? value : "default-dark";
+  return isThemeId(value) ? value : "default-light";
 };
 type SettingsState = {
   detailed: boolean;

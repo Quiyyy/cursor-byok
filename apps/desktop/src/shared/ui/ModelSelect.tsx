@@ -6,6 +6,8 @@ import { checkIcon, chevronDownIcon, windowCloseIcon } from "./icons";
 import { VirtualList } from "../virtual/VirtualList";
 import styles from "./ModelSelect.module.scss";
 
+const COMPACT_MENU_WIDTH = 260;
+
 export type ModelSelectOption = {
   value: string;
   label: string;
@@ -18,6 +20,8 @@ type ModelSelectProps = {
   label: string;
   options: ModelSelectOption[];
   disabled?: boolean;
+  /** Borderless-width toolbar trigger that shows only the selection summary. */
+  compact?: boolean;
 } & (
   | { mode: "single"; value: string; onChange: (value: string) => void }
   | { mode: "multiple"; value: string[]; onChange: (value: string[]) => void }
@@ -71,7 +75,8 @@ function GroupCheckbox({ label, options, selected, onChange }: {
 }
 
 export function ModelSelect(props: ModelSelectProps) {
-  const { label, options, disabled, mode } = props;
+  const { label, options, disabled, compact = false, mode } = props;
+  const menuWidth = (triggerWidth: number) => compact ? Math.max(triggerWidth, COMPACT_MENU_WIDTH) : triggerWidth;
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -93,7 +98,7 @@ export function ModelSelect(props: ModelSelectProps) {
         padding: 10,
         apply: ({ rects, availableHeight }) => setPosition((current) => ({
           ...current,
-          width: rects.reference.width,
+          width: menuWidth(rects.reference.width),
           maxHeight: Math.max(120, availableHeight),
         })),
       })],
@@ -142,12 +147,16 @@ export function ModelSelect(props: ModelSelectProps) {
   const openMenu = () => {
     if (disabled) return;
     const width = root.current?.getBoundingClientRect().width;
-    if (width) setPosition((current) => ({ ...current, width }));
+    if (width) setPosition((current) => ({ ...current, width: menuWidth(width) }));
     setOpen(true);
   };
 
+  const compactSummary = mode === "multiple"
+    ? props.value.length === 0 ? t("全部{label}", { label }) : t("{count} 个{label}", { count: props.value.length, label })
+    : summary;
+
   return <>
-    <div ref={root} className={styles.target} data-open={open || undefined} data-disabled={disabled || undefined}>
+    <div ref={root} className={[styles.target, compact && styles.compact].filter(Boolean).join(" ")} data-open={open || undefined} data-disabled={disabled || undefined}>
       <button
         ref={trigger}
         type="button"
@@ -160,9 +169,12 @@ export function ModelSelect(props: ModelSelectProps) {
         onClick={() => { if (open) close(); else openMenu(); }}
         onKeyDown={(event) => { if (event.key === "ArrowDown") { event.preventDefault(); openMenu(); } }}
       >
-        <span>{label}</span><span className={styles.summary} aria-hidden="true">{summary}</span><Icon icon={chevronDownIcon} size="1.1em" />
+        {compact
+          ? <span className={styles.summary} aria-hidden="true">{compactSummary}</span>
+          : <><span>{label}</span><span className={styles.summary} aria-hidden="true">{summary}</span></>}
+        <Icon icon={chevronDownIcon} size="1.1em" />
       </button>
-      {mode === "multiple" && props.value.length > 0 && <button
+      {!compact && mode === "multiple" && props.value.length > 0 && <button
         type="button"
         className={styles.clear}
         aria-label={t("清除{label}筛选", { label })}

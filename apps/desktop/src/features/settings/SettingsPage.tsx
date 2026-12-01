@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { api, type ProxySettings, type ProxySettingsInput, type StatisticsStorage, type StatisticsStorageScope, type TabSettings } from "../../shared/api";
 import { PageContent } from "../../shell/layout/PageContent";
-import { PageActions } from "../../shell/PageActions";
-import { AppLifecycleSettingsCard } from "./AppLifecycleSettingsCard";
+import { useUpdateStore } from "../../shared/store/updateStore";
+import { GeneralSettings } from "./GeneralSettings";
+import { AboutSettings } from "./AboutSettings";
 import { CommitSettingsCard } from "./CommitSettingsCard";
 import { CursorUpdateSettingsCard } from "./CursorUpdateSettingsCard";
 import { ExternalApiSettingsCard } from "./ExternalApiSettingsCard";
@@ -15,21 +16,19 @@ import { ConfirmDialog } from "../../shared/ui/ConfirmDialog";
 import { FormField, TextInput } from "../../shared/ui/FormControls";
 import { Select } from "../../shared/ui/Select";
 import { TitledCard } from "../../shared/ui/TitledCard";
-import { setLocalePreference, useI18n, type LocalePreference } from "../../i18n/store";
 import { useMessage } from "../../shared/ui/message";
 import { callsStore } from "../calls/state";
 import { invalidateOverview } from "../home/useOverview";
 import { settingsStore, useSettingsStore } from "./state";
-import { themeOptions } from "../../shared/theme/theme";
 import styles from "./SettingsPage.module.scss";
 
-type SettingsCategory = "all" | "general" | "cursor" | "network" | "observability";
+type SettingsCategory = "general" | "network" | "integrations" | "data" | "about";
 
 export function SettingsPage() {
-  const { detailed, ports, theme } = useSettingsStore();
-  const { preference, locale } = useI18n();
+  const { detailed, ports } = useSettingsStore();
+  const { availableVersion } = useUpdateStore();
   const message = useMessage();
-  const [category, setCategory] = useState<SettingsCategory>("all");
+  const [category, setCategory] = useState<SettingsCategory>("general");
   const [proxyPort, setProxyPort] = useState(String(ports.proxy_port));
   const [servicePort, setServicePort] = useState(String(ports.service_port));
   const [editingPorts, setEditingPorts] = useState(false);
@@ -166,65 +165,24 @@ export function SettingsPage() {
     : t("仅删除模型调用的请求和响应详细内容，保留调用汇总、统计指标和配置。");
 
   const categories: Array<{ id: SettingsCategory; label: string }> = [
-    { id: "all", label: t("全部") },
-    { id: "general", label: t("常规与外观") },
-    { id: "cursor", label: t("Cursor 增强") },
-    { id: "network", label: t("接口与网络") },
-    { id: "observability", label: t("观测与存储") },
+    { id: "general", label: t("通用") },
+    { id: "network", label: t("网络") },
+    { id: "integrations", label: t("集成") },
+    { id: "data", label: t("数据") },
+    { id: "about", label: t("关于") },
   ];
-  const showGroup = (target: Exclude<SettingsCategory, "all">) => category === "all" || category === target;
 
   const content = (
-    <div className={styles.page}>
-      <div className={styles.group} hidden={!showGroup("general")}>
-        {category === "all" && <h2 className={styles.groupTitle}>{t("常规与外观")}</h2>}
-        <TitledCard title={t("语言")}>
-          <div className={styles.settingRow}>
-            <div>
-              <strong>{t("界面语言")}</strong>
-              <small>{t("默认跟随操作系统；不支持的系统语言使用英文。当前：{language}", { language: locale === "zh-CN" ? "简体中文" : locale === "pt-BR" ? "Português (Brasil)" : "English" })}</small>
-            </div>
-            <div className={styles.languageControl}>
-              <Select
-                value={preference}
-                ariaLabel={t("界面语言")}
-                options={[
-                  { value: "system", label: t("跟随系统") },
-                  { value: "zh-CN", label: "简体中文" },
-                  { value: "en-US", label: "English" },
-                  { value: "pt-BR", label: "Português (Brasil)" },
-                ]}
-                onChange={(value) => setLocalePreference(value as LocalePreference)}
-              />
-            </div>
-          </div>
-        </TitledCard>
-        <TitledCard title={t("主题")}>
-          <div className={styles.themeActions}>
-            {themeOptions.map(({ id }) => (
-              <button
-                className={theme === id ? styles.selected : ""}
-                key={id}
-                onClick={() => settingsStore.selectTheme(id)}
-              >
-                {id === "default-dark" ? t("默认暗色") : t("默认亮色")}
-              </button>
-            ))}
-          </div>
-        </TitledCard>
-        <AppLifecycleSettingsCard />
-      </div>
-
-      <div className={styles.group} hidden={!showGroup("cursor")}>
-        {category === "all" && <h2 className={styles.groupTitle}>{t("Cursor 增强")}</h2>}
-        <CursorUpdateSettingsCard />
-        <CommitSettingsCard />
-        <TabSettingsCard settings={tabSettings} draft={tabDraft} editing={editingTab} saving={savingTab} onDraftChange={setTabDraft} onEdit={editTab} onCancel={cancelTabEdit} onSave={() => void saveTab()} />
-      </div>
-
-      <div className={styles.group} hidden={!showGroup("network")}>
-        {category === "all" && <h2 className={styles.groupTitle}>{t("接口与网络")}</h2>}
+    <div className={styles.column}>
+      <div className={styles.group} hidden={category !== "general"}><GeneralSettings /></div>
+      <div className={styles.group} hidden={category !== "about"}><AboutSettings /></div>
+      <div className={styles.group} hidden={category !== "integrations"}>
         <ExternalApiSettingsCard servicePort={ports.service_port} />
+        <CommitSettingsCard />
+        <CursorUpdateSettingsCard />
+      </div>
+      <div className={styles.group} hidden={category !== "network"}>
+        <TabSettingsCard settings={tabSettings} draft={tabDraft} editing={editingTab} saving={savingTab} onDraftChange={setTabDraft} onEdit={editTab} onCancel={cancelTabEdit} onSave={() => void saveTab()} />
         <TitledCard title={t("端口设置")} action={editingPorts ? (
           <div className={styles.cardActions}>
             <Button size="small" disabled={savingPorts} onClick={cancelPortEdit}>{t("取消")}</Button>
@@ -279,8 +237,7 @@ export function SettingsPage() {
         <ProxySettingsCard settings={outboundProxy} draft={proxyDraft} editing={editingProxy} saving={savingProxy} onDraftChange={setProxyDraft} onEdit={editProxy} onCancel={cancelProxyEdit} onSave={() => void saveProxy()} />
       </div>
 
-      <div className={styles.group} hidden={!showGroup("observability")}>
-        {category === "all" && <h2 className={styles.groupTitle}>{t("观测与存储")}</h2>}
+      <div className={styles.group} hidden={category !== "data"}>
         <TitledCard title={t("调用观测")}>
           <div className={styles.settingRow}>
             <div>
@@ -338,21 +295,13 @@ export function SettingsPage() {
       </ConfirmDialog>
     </div>
   );
-  return <>
-    <PageActions position="filters">
-      <div className={styles.categoryTabs} role="group" aria-label={t("设置分类")}>
-        {categories.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            aria-pressed={category === item.id}
-            onClick={() => setCategory(item.id)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
-    </PageActions>
-    <PageContent title={t("设置")} sections={[{ key: "settings", estimatedHeight: 1200, content }]} />
-  </>;
+  return <div className={styles.root}>
+    <PageContent title={t("设置")} sections={[{ key: "settings", estimatedHeight: 650, content }]} />
+    <nav className={styles.nav} aria-label={t("设置分类")}>
+      {categories.map(({ id, label }) => <button key={id} type="button" className={styles.navItem}
+        aria-current={category === id ? "page" : undefined} onClick={() => setCategory(id)}>
+        {label}{id === "about" && availableVersion && <span className={styles.dot} aria-label={t("有可用更新")} />}
+      </button>)}
+    </nav>
+  </div>;
 }

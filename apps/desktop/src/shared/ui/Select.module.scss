@@ -7,7 +7,7 @@
   color: var(--vscode-input-foreground);
   background: var(--vscode-input-background);
   border: 1px solid var(--vscode-input-border, transparent);
-  border-radius: 5px;
+  border-radius: var(--oa-control-radius);
   outline: none;
   font-size: type.$font-size-xs;
   &:focus {
