@@ -21,6 +21,7 @@ pub struct ConfiguredModel {
     pub reasoning_efforts: Vec<String>,
     pub default_reasoning_effort: Option<String>,
     pub supports_fast: bool,
+    pub service_tiers: Option<Vec<String>>,
 }
 
 impl ConfiguredModel {
@@ -50,6 +51,7 @@ impl ConfiguredModel {
             reasoning_efforts: Vec::new(),
             default_reasoning_effort: None,
             supports_fast: false,
+            service_tiers: None,
         }
     }
 
@@ -80,6 +82,7 @@ impl ConfiguredModel {
             reasoning_efforts: model.reasoning_efforts,
             default_reasoning_effort: model.default_reasoning_effort,
             supports_fast: model.supports_fast,
+            service_tiers: model.service_tiers,
         })
     }
 }

@@ -514,6 +514,7 @@ pub enum ModelLatency {
     #[default]
     Standard,
     Fast,
+    Ultrafast,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

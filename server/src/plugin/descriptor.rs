@@ -181,6 +181,7 @@ pub struct PluginModelDescriptor {
     pub default_reasoning_effort: Option<String>,
     pub images: bool,
     pub enabled: bool,
+    pub service_tiers: Option<Vec<String>>,
     pub supports_fast: bool,
     pub supports_max_output_tokens: bool,
 }
@@ -366,7 +367,13 @@ impl PluginModelDescriptor {
             default_reasoning_effort: model.default_reasoning_effort.clone(),
             images: model.images,
             enabled: model.enabled,
-            supports_fast: provider.supports_fast,
+            supports_fast: model
+                .service_tiers
+                .as_ref()
+                .map_or(provider.supports_fast, |tiers| {
+                    tiers.iter().any(|t| t == "priority")
+                }),
+            service_tiers: model.service_tiers.clone(),
             supports_max_output_tokens: provider.supports_max_output_tokens,
         }
     }

@@ -73,6 +73,9 @@ async fn lookup(state: &ApiState, id: &str) -> Result<(ListedModel, Value)> {
     );
     let mut capabilities = json!({"supports_tool_use":true,"supports_streaming":true,"supports_vision":images,"output_modalities":["text"],"context_length":context});
     capabilities["supports_fast"] = json!(model.supports_fast);
+    if let Some(tiers) = model.service_tiers {
+        capabilities["service_tiers"] = json!(tiers);
+    }
     if !efforts.is_empty() {
         capabilities["supports_reasoning"] = json!(true);
         capabilities["reasoning_effort"] = json!(efforts);
@@ -100,7 +103,7 @@ async fn resolve(
         return *e;
     }
     match lookup(&state, &id).await {
-        Ok((model, metadata)) => Json(json!({"modelId":model.public_id,"contextWindowTokens":metadata.pointer("/capabilities/context_length"),"reasoningEfforts":metadata.pointer("/capabilities/reasoning_effort"),"supportsFast":metadata.pointer("/capabilities/supports_fast")})).into_response(),
+        Ok((model, metadata)) => Json(json!({"modelId":model.public_id,"contextWindowTokens":metadata.pointer("/capabilities/context_length"),"reasoningEfforts":metadata.pointer("/capabilities/reasoning_effort"),"supportsFast":metadata.pointer("/capabilities/supports_fast"),"serviceTiers":metadata.pointer("/capabilities/service_tiers")})).into_response(),
         Err(e) => api_error(StatusCode::NOT_FOUND, e),
     }
 }
@@ -197,19 +200,23 @@ fn preserve_selected_fast(body: &mut Value, headers: &HeaderMap, metadata: &Valu
     let Some(fast) = headers.get("x-byok-fast") else {
         return Ok(());
     };
-    if metadata
+    let supports_fast = metadata
         .pointer("/capabilities/supports_fast")
         .and_then(Value::as_bool)
-        != Some(true)
-    {
-        return Err(Error::Protocol(
-            "Fast is not supported by this model connection".into(),
-        ));
-    }
+        == Some(true);
+    let supports_ultrafast = metadata
+        .pointer("/capabilities/service_tiers")
+        .and_then(Value::as_array)
+        .is_some_and(|tiers| tiers.iter().any(|tier| tier == "ultrafast"));
     let tier = match fast.to_str().ok() {
-        Some("true") => "priority",
-        Some("false") => "default",
-        _ => return Err(Error::Protocol("invalid Fast selection".into())),
+        Some("true") if supports_fast => "priority",
+        Some("ultrafast") if supports_ultrafast => "ultrafast",
+        Some("false") if supports_fast || supports_ultrafast => "default",
+        _ => {
+            return Err(Error::Protocol(
+                "selected speed is unavailable for this account and model".into(),
+            ))
+        }
     };
     if body.get("service_tier").is_none_or(Value::is_null) {
         body["service_tier"] = json!(tier);

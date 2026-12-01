@@ -313,7 +313,7 @@ mod tests {
     fn existing_installations_receive_all_search_adapters_and_google_module() {
         let root = tempfile::tempdir().unwrap();
         for (name, version) in [
-            ("codex-auth", "0.1.11"),
+            ("codex-auth", "0.1.13"),
             ("grok-auth", "0.1.12"),
             ("antigravity-auth", "0.1.12"),
             ("chatgpt-auth", "0.1.0"),

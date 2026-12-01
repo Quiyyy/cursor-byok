@@ -2,6 +2,23 @@
 use super::*;
 
 impl PluginRegistry {
+    pub(super) async fn provider_models(
+        &self,
+        plugin_id: &str,
+        provider: &ProviderDefinition,
+    ) -> Result<Vec<StoredModel>> {
+        let mut models = self.inner.state.models(plugin_id, &provider.id).await?;
+        if let Some(kind) = &provider.resource_type {
+            if models.iter().any(|model| model.service_tiers.is_some()) {
+                let account = self.select_resource(plugin_id, kind).await.ok();
+                for model in &mut models {
+                    model.restrict_service_tiers(account.as_ref().map(|r| r.id.as_str()));
+                }
+            }
+        }
+        Ok(models)
+    }
+
     pub async fn configured_models(&self) -> Vec<PluginModelDescriptor> {
         let Some(executable) = self.inner.runtime.executable() else {
             return Vec::new();
@@ -13,9 +30,7 @@ impl PluginRegistry {
                     continue;
                 }
                 let stored = self
-                    .inner
-                    .state
-                    .models(&entry.manifest.id, &provider.id)
+                    .provider_models(&entry.manifest.id, provider)
                     .await
                     .unwrap_or_default();
                 models.extend(stored.iter().filter(|model| model.enabled).map(|model| {
@@ -39,9 +54,7 @@ impl PluginRegistry {
         let entry = self.find_entry(&executable, plugin_id).await?;
         let provider = find_provider(&entry, provider_id)?;
         let stored = self
-            .inner
-            .state
-            .models(plugin_id, provider_id)
+            .provider_models(plugin_id, provider)
             .await?
             .into_iter()
             .find(|model| model.id == upstream_id)
@@ -152,6 +165,10 @@ impl PluginRegistry {
             }
             None => None,
         };
+        let resource_id = resource
+            .as_ref()
+            .and_then(|r| r["id"].as_str())
+            .map(str::to_owned);
         let value = self
             .worker(entry, executable)
             .await
@@ -167,7 +184,10 @@ impl PluginRegistry {
         let mut models = Vec::with_capacity(definitions.len());
         let mut seen = std::collections::HashSet::new();
         for definition in definitions {
-            let model = StoredModel::from_definition(definition)?;
+            let mut model = StoredModel::from_definition(definition)?;
+            if model.service_tiers.is_some() {
+                model.tier_resource_id.clone_from(&resource_id);
+            }
             if seen.insert(model.id.clone()) {
                 models.push(model);
             }

@@ -10,6 +10,25 @@ export function catalogEntry(entry, model) {
   value.variants ??= [];
   value.parameterDefinitions ??= [];
   if (!value.variants.length) value.variants.push({parameterValues:[],displayName:value.clientDisplayName,isDefaultNonMaxConfig:true,isDefaultMaxConfig:true});
+  const scopedSpeed = Array.isArray(model.serviceTiers);
+  if (scopedSpeed) {
+    const isSpeed = p => p.id === 'fast' || p.id === 'speed';
+    value.parameterDefinitions = value.parameterDefinitions.filter(p => !isSpeed(p));
+    const bases = new Map();
+    for (const variant of value.variants) {
+      const parameters = variant.parameterValues ?? [];
+      const parameterValues = parameters.filter(p => !isSpeed(p));
+      const key = JSON.stringify([parameterValues, !!variant.isMaxMode]);
+      const previous = bases.get(key);
+      const speed = parameters.find(isSpeed)?.value;
+      const standard = !speed || ['false','standard','default'].includes(speed);
+      const base = !previous || standard ? {...variant, parameterValues} : previous;
+      base.isDefaultNonMaxConfig = !!(previous?.isDefaultNonMaxConfig || variant.isDefaultNonMaxConfig);
+      base.isDefaultMaxConfig = !!(previous?.isDefaultMaxConfig || variant.isDefaultMaxConfig);
+      bases.set(key, base);
+    }
+    value.variants = [...bases.values()];
+  }
   const efforts = [...new Set(model.reasoningEfforts ?? [])];
   if (efforts.length) {
     const previousDefault = value.variants.find(v=>v.isDefaultNonMaxConfig)?.parameterValues?.find(p=>p.id==='reasoning')?.value;
@@ -36,7 +55,23 @@ export function catalogEntry(entry, model) {
     })));
     value.supportsThinking = true;
   }
-  if (model.supportsFast && !value.parameterDefinitions.some(p=>p.id==='fast'||p.id==='speed')) {
+  if (scopedSpeed) {
+    const values = [{value:'standard', displayName:'Standard'}];
+    if (model.serviceTiers.includes('priority')) values.push({value:'fast',displayName:'Fast'});
+    if (model.serviceTiers.includes('ultrafast')) values.push({value:'ultrafast',displayName:'Ultrafast'});
+    if (values.length > 1) {
+      value.parameterDefinitions.push({id:'speed',name:'Speed',parameterType:{enumParameter:{values}}});
+      value.variants = value.variants.flatMap(base => values.map(speed => {
+        const standard = speed.value === 'standard';
+        const suffix = standard ? '' : ' ' + speed.displayName;
+        return {...base, parameterValues:[...(base.parameterValues ?? []),{id:'speed',value:speed.value}],
+          displayName:(base.displayName ?? value.clientDisplayName) + suffix,
+          displayNameOutsidePicker:(base.displayNameOutsidePicker ?? base.displayName ?? value.clientDisplayName) + suffix,
+          isDefaultNonMaxConfig:!!base.isDefaultNonMaxConfig && standard,
+          isDefaultMaxConfig:!!base.isDefaultMaxConfig && standard};
+      }));
+    }
+  } else if (model.supportsFast && !value.parameterDefinitions.some(p=>p.id==='fast'||p.id==='speed')) {
     value.parameterDefinitions.push({id:'fast',name:'Fast',parameterType:{booleanParameter:{values:[{value:'false',displayName:'Off'},{value:'true',displayName:'On'}]}}});
     value.variants = value.variants.flatMap(base=>[false,true].map(fast=>({
       ...base, parameterValues:[...base.parameterValues,{id:'fast',value:String(fast)}],

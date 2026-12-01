@@ -1,6 +1,22 @@
 # 维护状态
 
-更新日期：2026-10-27。此文记录当前源码的验证范围，发布状态以 GitHub Releases 为准。
+此文记录当前源码的验证范围，发布状态以 GitHub Releases 为准。
+
+## Codex 登录速度对照（2026-12-01）
+
+Windows，Grok Build 3.32.24，官方 Codex CLI 0.169.0。两端的账号信息确认使用相同的 ChatGPT Pro 登录。账号模型目录为 `gpt-6.2-sol` 开放 Fast 和 Ultrafast，为 `gpt-6.2-astra` 开放 Fast。
+
+| `gpt-6.2-sol` | BYOK 原生网关，两次（token/s） | 官方 CLI，一次（token/s） |
+| --- | --- | --- |
+| Standard | 51、50 | 51 |
+| Fast | 73、73 | 72 |
+| Ultrafast | 376、277 | 472 |
+
+两端都使用低推理档，让模型顺序输出 1 到 160，以首个至末个文本增量的到达时间计算生成速度。每次均为 323 个输出 token。BYOK 网关按 Standard → Fast → Ultrafast、再逆序测量；另一次仅通过原生 Fast 开关传递选择，请求体省略 `service_tier`，测得开 73、关 51 token/s。
+
+两条链路的 `response.completed.response.service_tier` 全部回报 `default`，实际生成速度随选择的档位变化。这个字段在本次订阅端点测试中无法区分生成速度。吞吐数据仅用于此次模型与账号的对照，不用于推算扣费。
+
+发布前回归覆盖原生菜单可选值、Speed 选择传到网关、Codex 插件发出的请求，以及切换账号后原有 Ultrafast 权限失效。
 
 ## 精简后行为偏差修正
 

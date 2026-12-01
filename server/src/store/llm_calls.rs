@@ -127,7 +127,7 @@ impl Store {
             .bind(effort.is_some())
             .bind(effort.and_then(serde_json::Value::as_str))
             .bind(tier.is_some())
-            .bind(tier.and_then(serde_json::Value::as_str) == Some("priority"))
+            .bind(matches!(tier.and_then(serde_json::Value::as_str), Some("priority" | "ultrafast")))
             .bind(call_id)
             .execute(&mut *transaction)
             .await?;

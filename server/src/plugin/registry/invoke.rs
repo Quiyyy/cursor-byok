@@ -20,7 +20,7 @@ impl PluginRegistry {
             if invocation.request.native_responses.is_some() && !provider.native_responses.supported() {
                 Err(Error::Protocol("this account provider does not support native Responses tools".into()))?;
             }
-            let stored = registry.inner.state.models(&plugin_id, &provider_id).await?
+            let mut stored = registry.inner.state.models(&plugin_id, &provider_id).await?
                 .into_iter()
                 .find(|model| model.id == upstream_id)
                 .ok_or_else(|| Error::RunNotFound(format!("plugin model {model_id}")))?;
@@ -31,6 +31,7 @@ impl PluginRegistry {
                 }
                 None => None,
             };
+            stored.restrict_service_tiers(resource.as_ref().map(|(_, r)| r.id.as_str()));
             let request = wire::llm_request(&invocation)?;
             let worker = registry.worker(&entry, &executable).await;
             yield ModelEvent::Start { model_call_id: invocation.call_id.clone() };

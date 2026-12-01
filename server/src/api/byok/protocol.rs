@@ -73,10 +73,12 @@ fn parse_request(
             model.extra_params["service_tier"] = tier.clone();
         }
     }
-    if matches!(protocol, Protocol::Chat | Protocol::Responses)
-        && body.get("service_tier").and_then(Value::as_str) == Some("priority")
-    {
-        model.latency = ModelLatency::Fast;
+    if matches!(protocol, Protocol::Chat | Protocol::Responses) {
+        model.latency = match body.get("service_tier").and_then(Value::as_str) {
+            Some("priority") => ModelLatency::Fast,
+            Some("ultrafast") => ModelLatency::Ultrafast,
+            _ => ModelLatency::Standard,
+        };
     }
     match protocol {
         Protocol::Chat => {
