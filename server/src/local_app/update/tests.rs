@@ -328,3 +328,135 @@ fn product_inspection_classifies_unsupported_installations() {
     std::fs::write(&executable, arm64_pe).unwrap();
     assert_eq!(package::Product::inspect(&app).unwrap().version, "3.32.24");
 }
+
+#[tokio::test]
+async fn cached_installer_redownloads_once_only_when_embedded_version_mismatches() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let installer = dir.path().join("installer.exe");
+    let expected = prepared().check;
+
+    // 1) A cached installer with a mismatched embedded version is deleted and re-downloaded once.
+    std::fs::write(&installer, b"stale-signed-package").unwrap();
+    let downloads = AtomicUsize::new(0);
+    let preflights = AtomicUsize::new(0);
+    let (sha256, check) = prepare::resolve_preflight(
+        &installer,
+        Some("old-hash".into()),
+        || {
+            let count = downloads.fetch_add(1, Ordering::SeqCst);
+            let path = installer.clone();
+            async move {
+                assert_eq!(count, 0);
+                assert!(!path.exists(), "stale cached package must be removed before re-download");
+                std::fs::write(&path, b"fixed-signed-package").unwrap();
+                Ok("new-hash".into())
+            }
+        },
+        || {
+            let attempt = preflights.fetch_add(1, Ordering::SeqCst);
+            let expected = expected.clone();
+            async move {
+                if attempt == 0 {
+                    Err(prepare::PreflightError::VersionMismatch(Error::Config(
+                        "Official update advertised Cursor 77.1.2 but the signed package contains 77.1.1".into(),
+                    )))
+                } else {
+                    Ok(expected)
+                }
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(sha256, "new-hash");
+    assert_eq!(check.version, expected.version);
+    assert_eq!(downloads.load(Ordering::SeqCst), 1);
+    assert_eq!(preflights.load(Ordering::SeqCst), 2);
+    assert_eq!(std::fs::read(&installer).unwrap(), b"fixed-signed-package");
+
+    // 2) If the re-downloaded package still mismatches, remove it without retrying again.
+    let downloads = AtomicUsize::new(0);
+    let error = prepare::resolve_preflight(
+        &installer,
+        Some("stale-hash".into()),
+        || {
+            downloads.fetch_add(1, Ordering::SeqCst);
+            let path = installer.clone();
+            async move {
+                std::fs::write(&path, b"still-wrong-package").unwrap();
+                Ok("wrong-hash".into())
+            }
+        },
+        || async {
+            Err(prepare::PreflightError::VersionMismatch(Error::Config(
+                "version mismatch".into(),
+            )))
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(error.to_string().contains("version mismatch"));
+    assert_eq!(downloads.load(Ordering::SeqCst), 1);
+    assert!(
+        !installer.exists(),
+        "mismatched installer must not stay cached"
+    );
+
+    // 3) A fresh download with a mismatched embedded version is removed immediately.
+    let downloads = AtomicUsize::new(0);
+    let error = prepare::resolve_preflight(
+        &installer,
+        None,
+        || {
+            downloads.fetch_add(1, Ordering::SeqCst);
+            let path = installer.clone();
+            async move {
+                std::fs::write(&path, b"fresh-wrong-package").unwrap();
+                Ok("wrong-hash".into())
+            }
+        },
+        || async {
+            Err(prepare::PreflightError::VersionMismatch(Error::Config(
+                "fresh version mismatch".into(),
+            )))
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(error.to_string().contains("fresh version mismatch"));
+    assert_eq!(downloads.load(Ordering::SeqCst), 1);
+    assert!(
+        !installer.exists(),
+        "mismatched fresh download must be removed"
+    );
+
+    // 4) Cancellation or structural incompatibility keeps the verified cache without re-downloading.
+    for failure in [
+        Error::Cancelled,
+        Error::Config("native compatibility preflight failed".into()),
+    ] {
+        std::fs::write(&installer, b"verified-package").unwrap();
+        let downloads = AtomicUsize::new(0);
+        let err = prepare::resolve_preflight(
+            &installer,
+            Some("verified-hash".into()),
+            || {
+                downloads.fetch_add(1, Ordering::SeqCst);
+                async { Ok("unexpected".into()) }
+            },
+            || {
+                let failure = match &failure {
+                    Error::Cancelled => Error::Cancelled,
+                    other => Error::Config(other.to_string()),
+                };
+                async move { Err(prepare::PreflightError::Other(failure)) }
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(downloads.load(Ordering::SeqCst), 0);
+        assert!(installer.exists(), "cache must remain intact on {err}");
+    }
+}
