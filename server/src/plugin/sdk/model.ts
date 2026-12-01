@@ -3,6 +3,8 @@ import type { ResourceSnapshot } from "./resource.ts";
 
 export type ModelCapabilities = {
   images?: boolean;
+  /** Speed tiers advertised by the account used for model discovery. */
+  serviceTiers?: string[];
   reasoningEfforts?: string[];
   defaultReasoningEffort?: string;
 };

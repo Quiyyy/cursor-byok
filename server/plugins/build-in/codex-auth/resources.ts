@@ -154,9 +154,9 @@ export function accountData(resource: ResourceSnapshot): AccountData {
   };
 }
 
-export function accountHeaders(data: AccountData): Record<string, string> {
+export function accountHeaders(data: AccountData, accept = "application/json"): Record<string, string> {
   const headers: Record<string, string> = {
-    accept: "application/json",
+    accept,
     originator: "codex_cli_rs",
     authorization: `Bearer ${data.accessToken}`,
   };

@@ -471,7 +471,7 @@ async fn fast_invocation_fixture() -> (
     Store,
     crate::provider::ProviderRouter,
 ) {
-    let (root, mut registry, entry, executable, _) = fixture().await;
+    let (root, mut registry, entry, executable, record) = fixture().await;
     std::fs::write(&entry.entry, r#"
       import {defineProviderPlugin} from 'cursor-byok:plugin';
       import {buildResponsesBody} from 'cursor-byok:protocol/openai-responses';
@@ -514,10 +514,11 @@ async fn fast_invocation_fixture() -> (
     let inner = Arc::get_mut(&mut registry.inner).unwrap();
     inner.runtime = PluginRuntime::in_directory(runtime_root).unwrap();
     *inner.entries.get_mut() = Some(vec![entry]);
-    let model = StoredModel::from_definition(
-        &serde_json::json!({"id":"fast","displayName":"Fast fixture"}),
+    let mut model = StoredModel::from_definition(
+        &serde_json::json!({"id":"fast","displayName":"Fast fixture","capabilities":{"serviceTiers":["priority","ultrafast"]}}),
     )
     .unwrap();
+    model.tier_resource_id = Some(record.id);
     registry
         .inner
         .state
@@ -579,11 +580,13 @@ async fn native_fast_selection_reaches_plugin_requests_and_call_records() {
         serde_json::from_slice(&to_bytes(metadata.into_body(), 65536).await.unwrap()).unwrap();
     assert_eq!(metadata["supportsFast"], true);
     for (index, (endpoint, fast, explicit, expected)) in [
-        ("chat/completions", true, None, Some("priority")),
-        ("chat/completions", false, None, None),
-        ("responses", true, None, Some("priority")),
-        ("responses", false, None, Some("default")),
-        ("responses", true, Some("default"), Some("default")),
+        ("chat/completions", "true", None, Some("priority")),
+        ("chat/completions", "false", None, None),
+        ("chat/completions", "ultrafast", None, Some("ultrafast")),
+        ("responses", "true", None, Some("priority")),
+        ("responses", "false", None, Some("default")),
+        ("responses", "true", Some("default"), Some("default")),
+        ("responses", "ultrafast", None, Some("ultrafast")),
     ]
     .into_iter()
     .enumerate()
@@ -602,7 +605,7 @@ async fn native_fast_selection_reaches_plugin_requests_and_call_records() {
                 Request::post(format!("{route}/v1/{endpoint}"))
                     .header("authorization", "Bearer native-test-key")
                     .header("content-type", "application/json")
-                    .header("x-byok-fast", fast.to_string())
+                    .header("x-byok-fast", fast)
                     .header("x-byok-conversation-id", "same-conversation")
                     .header("x-byok-generation-id", format!("run-{index}"))
                     .body(Body::from(body.to_string()))
@@ -639,8 +642,62 @@ async fn native_fast_selection_reaches_plugin_requests_and_call_records() {
             .iter()
             .find(|call| call.run_id == format!("run-{index}"))
             .unwrap();
-        assert_eq!(call.fast, Some(expected == Some("priority")));
+        assert_eq!(
+            call.fast,
+            Some(matches!(expected, Some("priority" | "ultrafast")))
+        );
         assert_eq!(call.conversation_id, "same-conversation");
     }
+
+    // The shared model catalog still belongs to the first account until the next sync.
+    registry
+        .inner
+        .state
+        .upsert_resources(
+            "dev.refresh",
+            "account",
+            vec![ResourceDraft {
+                key: "second".into(),
+                private_data: serde_json::json!({}),
+                state: None,
+            }],
+        )
+        .await
+        .unwrap();
+    let second = registry
+        .inner
+        .state
+        .resources("dev.refresh", "account")
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| r.key == "second")
+        .unwrap();
+    registry
+        .inner
+        .state
+        .select_resource("dev.refresh", "account", &second.id)
+        .await
+        .unwrap();
+    let model = registry
+        .model_descriptor("plugin:dev.refresh/fake/fast")
+        .await
+        .unwrap();
+    assert_eq!(model.service_tiers, Some(vec![]));
+    assert!(!model.supports_fast);
+    let rejected = router
+        .oneshot(
+            Request::post(format!("{route}/v1/chat/completions"))
+                .header("authorization", "Bearer native-test-key")
+                .header("content-type", "application/json")
+                .header("x-byok-fast", "ultrafast")
+                .body(Body::from(
+                    r#"{"model":"fast","messages":[{"role":"user","content":"hi"}]}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
     stop_workers(&registry).await;
 }

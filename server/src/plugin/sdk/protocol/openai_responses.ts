@@ -68,7 +68,16 @@ function replayItems(value: JsonValue): JsonValue[] {
   });
 }
 
+export function responsesServiceTier(request: LlmRequest): JsonValue | undefined {
+  const explicit = request.nativeResponses?.service_tier;
+  if (explicit != null) return explicit;
+  if (request.latency === "fast") return "priority";
+  if (request.latency === "ultrafast") return "ultrafast";
+  return undefined;
+}
+
 export function buildResponsesBody(call: OpenAiResponsesCall): Record<string, JsonValue> {
+  const tier = responsesServiceTier(call.request);
   if (call.request.nativeResponses) {
     const body: Record<string, JsonValue> = {
       ...call.request.nativeResponses,
@@ -79,7 +88,7 @@ export function buildResponsesBody(call: OpenAiResponsesCall): Record<string, Js
     body.instructions ??= call.request.instructions;
     if (call.request.maxOutputTokens === null) delete body.max_output_tokens;
     if (call.request.cacheKey !== null) body.prompt_cache_key ??= call.request.cacheKey;
-    if (call.request.latency === "fast") body.service_tier ??= "priority";
+    if (tier) body.service_tier ??= tier;
     return body;
   }
   const input: JsonValue[] = [];
@@ -138,8 +147,7 @@ export function buildResponsesBody(call: OpenAiResponsesCall): Record<string, Js
       ...(reasoning.effort !== null ? { effort: reasoning.effort } : {}),
     };
   }
-  // OpenAI 的规范 tier 值是 priority;"fast" 只是客户端别名,上游不接受。
-  if (call.request.latency === "fast") body.service_tier = "priority";
+  if (tier) body.service_tier = tier;
   // 会话级缓存键把请求钉到同一缓存分片,前缀缓存才能稳定命中。
   if (call.request.cacheKey !== null) body.prompt_cache_key = call.request.cacheKey;
   return { ...body, ...call.extraBody };

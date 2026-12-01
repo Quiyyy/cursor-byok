@@ -140,6 +140,10 @@ pub struct StoredModel {
     pub context_window_tokens: Option<u64>,
     #[serde(default)]
     pub reasoning_efforts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_tiers: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier_resource_id: Option<String>,
     #[serde(default)]
     pub default_reasoning_effort: Option<String>,
     #[serde(default)]
@@ -191,6 +195,16 @@ impl StoredModel {
                 .get("maxOutputTokens")
                 .and_then(serde_json::Value::as_u64),
             images: capability("images"),
+            service_tiers: capabilities
+                .and_then(|c| c.get("serviceTiers"))
+                .and_then(|v| v.as_array())
+                .map(|tiers| {
+                    tiers
+                        .iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                }),
+            tier_resource_id: None,
             context_window_tokens: crate::model::validate_context_window(
                 object
                     .get("contextWindowTokens")
@@ -220,6 +234,14 @@ impl StoredModel {
         })
     }
 
+    pub fn restrict_service_tiers(&mut self, resource_id: Option<&str>) {
+        if self.tier_resource_id.as_deref() != resource_id {
+            if let Some(tiers) = &mut self.service_tiers {
+                tiers.clear();
+            }
+        }
+    }
+
     /// 传给插件的模型快照(SDK 的 ModelSnapshot)。
     pub fn snapshot(&self) -> serde_json::Value {
         serde_json::json!({
@@ -228,7 +250,7 @@ impl StoredModel {
             "description": self.description,
             "maxOutputTokens": self.max_output_tokens,
             "contextWindowTokens": self.context_window_tokens,
-            "capabilities": { "images": self.images, "reasoningEfforts":self.reasoning_efforts, "defaultReasoningEffort":self.default_reasoning_effort },
+            "capabilities": { "serviceTiers": self.service_tiers, "images": self.images, "reasoningEfforts":self.reasoning_efforts, "defaultReasoningEffort":self.default_reasoning_effort },
             "privateData": self.private_data,
         })
     }

@@ -5,12 +5,12 @@ import type {
   ProviderSupport,
 } from "cursor-byok:provider";
 import type { PluginContext } from "cursor-byok:plugin";
-import { HttpError, streamOpenAiResponses } from "cursor-byok:protocol/openai-responses";
+import { HttpError, responsesServiceTier, streamOpenAiResponses } from "cursor-byok:protocol/openai-responses";
 import { codexModels, reasoningEfforts } from "./models.ts";
 import {
   type AccountData,
   accountData,
-  chatGptAccountId,
+  accountHeaders,
   quotaExhaustedPatch,
   RESOURCE_TYPE,
 } from "./resources.ts";
@@ -53,12 +53,7 @@ function invalidResult(message: string, stateMessage: string): ProviderResult {
 }
 
 function headers(data: AccountData, cacheKey: string | null): Record<string, string> {
-  const result: Record<string, string> = {
-    authorization: `Bearer ${data.accessToken}`,
-    originator: "codex_cli_rs",
-  };
-  const accountId = chatGptAccountId(data.accessToken);
-  if (accountId) result["ChatGPT-Account-Id"] = accountId;
+  const result = accountHeaders(data, "text/event-stream");
   // Codex 后端的缓存亲和契约:session-id / thread-id / prompt_cache_key
   // 三者同源(见 codex-rs client.rs);缺头会导致请求落在随机分片上。
   if (cacheKey !== null) {
@@ -84,6 +79,15 @@ async function invoke(
     const message = error instanceof Error ? error.message : String(error);
     return invalidResult(message, message);
   }
+  const tier = responsesServiceTier(input.request);
+  const tiers = input.model.capabilities?.serviceTiers;
+  const needsPermission = tier === "ultrafast" || (tier === "priority" && Array.isArray(tiers));
+  if (needsPermission && !tiers?.includes(tier)) {
+    return {
+      status: "request-error",
+      message: "Selected speed is unavailable for this Codex account and model; sync models again",
+    };
+  }
   const efforts = reasoningEfforts(input.model);
   const reasoning = input.request.reasoning;
   const effort = reasoning.effort !== null && efforts.includes(reasoning.effort)
@@ -94,14 +98,18 @@ async function invoke(
       {
         url: RESPONSES_URL,
         model: input.model.id,
-        // Codex 订阅端点不接受 max_output_tokens;fast 档位经协议库映射为
-        // service_tier: "priority" 后透传。
+        // Codex subscription requests omit max_output_tokens.
         request: {
           ...input.request,
           reasoning: { enabled: reasoning.enabled, effort },
           maxOutputTokens: null,
         },
-        headers: headers(data, input.request.cacheKey),
+        headers: {
+          ...headers(data, input.request.cacheKey),
+          "x-codex-routing-hint": typeof tier === "string" && tiers?.includes(tier)
+            ? `model=${input.model.id};tier=${tier}`
+            : `model=${input.model.id}`,
+        },
         extraBody: { store: false },
       },
       output,

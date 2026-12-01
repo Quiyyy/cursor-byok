@@ -84,6 +84,7 @@ test('routing uses the real model family, preserves parameters and leaves offici
   const savedFetch = globalThis.fetch;
   let fetches = 0,
     options, contextWindowTokens = 500000, refreshes = 0;
+  let serviceTiers = ['priority','ultrafast'];
   t.after(() => {
     globalThis.fetch = savedFetch;
   });
@@ -92,7 +93,7 @@ test('routing uses the real model family, preserves parameters and leaves offici
     assert.match(url, /byok%3Aaccount-a/);
     assert.equal(init.headers.Authorization, 'Bearer test-key');
     return Response.json({
-      modelId: 'gpt-5.4', contextWindowTokens, reasoningEfforts:['low','high'], supportsFast:true
+      modelId: 'gpt-5.4', contextWindowTokens, reasoningEfforts:['low','high'], supportsFast:true, serviceTiers
     });
   };
   const native = {
@@ -149,6 +150,12 @@ test('routing uses the real model family, preserves parameters and leaves offici
     assert.equal(turn.runOptions.requestedModel.parameters.pop().value, value);
   }
   turn.runOptions.requestedModel.parameters[0].value = '200k';
+  turn.runOptions.requestedModel.parameters.push({id:'speed',value:'ultrafast'});
+  await route(turn, () => native, () => 2, undefined, config);
+  assert.equal(options.customHeaders['x-byok-fast'], 'ultrafast');
+  serviceTiers = ['priority'];
+  await assert.rejects(route(turn, () => native, () => 2, undefined, config), /Ultrafast is unavailable/);
+  turn.runOptions.requestedModel.parameters.pop();
   for (const count of [200000, 500000, 1000000]) {
     contextWindowTokens = count;
     const next = await route(turn, () => native, () => 2, undefined, config);
@@ -190,6 +197,23 @@ test('Fast is a native per-conversation option alongside reasoning, with standar
   }
   assert.equal(catalogEntry(source,{...metadata,supportsFast:false}).toJson().parameterDefinitions.some(p=>p.id==='fast'),false);
   assert.equal(source.toJson().parameterDefinitions.length,0);
+});
+
+test('account service tiers replace native speed options and preserve reasoning variants', () => {
+  class Entry { constructor(value){this.value=value;} toJson(){return structuredClone(this.value);} static fromJson(value){return new Entry(value);} }
+  const source = new Entry({clientDisplayName:'GPT',parameterDefinitions:[{id:'fast'}],variants:[
+    {parameterValues:[{id:'fast',value:'false'}],isDefaultNonMaxConfig:true},
+    {parameterValues:[{id:'fast',value:'true'}]},
+  ]});
+  for (const tiers of [[], ['priority'], ['priority','ultrafast']]) {
+    const entry = catalogEntry(source, {cursorId:'byok:test', serviceTiers:tiers, reasoningEfforts:['low','high']}).toJson();
+    const speeds = entry.parameterDefinitions.find(p=>p.id==='speed');
+    assert.deepEqual(speeds?.parameterType.enumParameter.values.map(v=>v.value) ?? [],
+      tiers.length ? ['standard',...tiers.map(t=>t==='priority'?'fast':t)] : []);
+    assert.equal(entry.parameterDefinitions.some(p=>p.id==='fast'),false);
+    assert.equal(entry.variants.length,2*(1+tiers.length));
+    assert.equal(entry.variants.filter(v=>v.isDefaultNonMaxConfig).length,1);
+  }
 });
 
 test('native router retains every host-owned state object and callback', async () => {

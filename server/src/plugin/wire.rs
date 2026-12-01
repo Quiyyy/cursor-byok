@@ -33,6 +33,7 @@ pub fn llm_request(invocation: &ModelInvocation) -> Result<serde_json::Value> {
         },
         "latency": match request.model.latency {
             ModelLatency::Fast => "fast",
+            ModelLatency::Ultrafast => "ultrafast",
             _ => "standard",
         },
         "maxOutputTokens": request.model.max_output_tokens,

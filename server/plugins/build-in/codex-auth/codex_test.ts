@@ -7,7 +7,7 @@ import type {
 import type { LlmRequest, ModelEvent } from "cursor-byok:provider";
 import type { ResourceSnapshot } from "cursor-byok:resource";
 import { codexDeviceOAuth } from "./oauth.ts";
-import { parseOfficialModels } from "./models.ts";
+import { codexModels, parseOfficialModels } from "./models.ts";
 import { buildResponsesBody } from "cursor-byok:protocol/openai-responses";
 import { codexProvider, isQuotaError } from "./provider.ts";
 import {
@@ -291,6 +291,18 @@ Deno.test("official model discovery excludes hidden models and puts the default 
   assertEquals(models[1].capabilities?.reasoningEfforts, ["low", "medium"]);
 });
 
+Deno.test("service tiers follow the signed-in account's model catalog", () => {
+  const models = parseOfficialModels({ models: [
+    { slug: "sol", service_tiers: [{ id: "priority" }, { id: "ultrafast" }] },
+    { slug: "astra", service_tiers: [{ id: "priority" }], additional_speed_tiers: ["ultrafast"] },
+    { slug: "empty", service_tiers: [] },
+    { slug: "missing" },
+  ] });
+  assertEquals(models.map(model => model.capabilities?.serviceTiers), [
+    ["priority", "ultrafast"], ["priority"], [], [],
+  ]);
+});
+
 Deno.test("device OAuth begins with a host-held session and completes with a resource draft", async () => {
   const accessToken = jwt({
     "https://api.openai.com/auth": { chatgpt_account_id: "acct-oauth" },
@@ -360,7 +372,7 @@ Deno.test("invoke streams normalized events from the Codex Responses API", async
       model: {
         id: "gpt-test",
         displayName: "GPT Test",
-        capabilities: { reasoningEfforts: ["medium"] },
+        capabilities: { reasoningEfforts: ["medium"], serviceTiers: ["priority"] },
       },
       resource: snapshot(draft.privateData),
       request: request(),
@@ -392,6 +404,7 @@ Deno.test("invoke streams normalized events from the Codex Responses API", async
   assertEquals(body.include, ["reasoning.encrypted_content"]);
   assert(!("max_output_tokens" in body), "Codex endpoint rejects max_output_tokens");
   assertEquals(body.service_tier, "priority");
+  assertEquals(requestHeaders["x-codex-routing-hint"], "model=gpt-test;tier=priority");
   assertEquals(body.prompt_cache_key, "conversation-1");
   // 缓存亲和头与 prompt_cache_key 同源。
   assertEquals(requestHeaders["session-id"], "conversation-1");
@@ -415,6 +428,72 @@ Deno.test("invoke streams normalized events from the Codex Responses API", async
     { type: "text-end" },
     { type: "done", reason: "stop" },
   ]);
+});
+
+Deno.test("catalog discovery and inference use the same imported Codex workspace", async () => {
+  const workspace = "workspace-selected-in-auth-file";
+  const { credentials } = parseCredentialFiles([{
+    name: "auth.json",
+    content: JSON.stringify({ tokens: { access_token: "fixture", account_id: workspace } }),
+  }]);
+  const resource = snapshot((await credentialDraft(credentials[0])).privateData);
+  const observed: { workspace?: string; accept?: string }[] = [];
+  const ctx = context({
+    fetch: (_url, init) => {
+      observed.push({ workspace: init?.headers?.["ChatGPT-Account-Id"], accept: init?.headers?.accept });
+      return {
+        status: 200,
+        headers: {},
+        body: JSON.stringify({ models: [{ slug: "test", service_tiers: [{ id: "ultrafast" }] }] }),
+      };
+    },
+    stream: (_url, init) => {
+      observed.push({ workspace: init?.headers?.["ChatGPT-Account-Id"], accept: init?.headers?.accept });
+      assertEquals(JSON.parse(init!.body!).service_tier, "ultrafast");
+      return { status: 200, headers: {}, lines: sse(['data: {"type":"response.completed","response":{}}']) };
+    },
+  });
+  const [model] = await codexModels.list({ resource }, ctx);
+  const result = await codexProvider.invoke(
+    { resource, model, request: { ...request(), latency: "ultrafast" } },
+    { emit() {} },
+    ctx,
+  );
+  assertEquals(result.status, "completed");
+  assertEquals(observed, [
+    { workspace, accept: "application/json" },
+    { workspace, accept: "text/event-stream" },
+  ]);
+});
+
+Deno.test("Codex sends only an advertised Ultrafast tier on projected and native requests", async () => {
+  const resource = snapshot({ accessToken: "fixture" });
+  for (const native of [false, true]) {
+    for (const allowed of [false, true]) {
+      const model = { id: "test", displayName: "Test", capabilities: { serviceTiers: allowed ? ["priority","ultrafast"] : ["priority"] } };
+      let sent = false;
+      const req = request();
+      req.latency = native ? "standard" : "ultrafast";
+      if (native) req.nativeResponses = { service_tier: "ultrafast", input: [] };
+      const terminal = { type: "response.completed", response: { service_tier: "default" } };
+      const nativeEvents: JsonValue[] = [];
+      const result = await codexProvider.invoke({ resource, model, request: req }, {
+        emit(event) {
+          if (event.type === "responses-event") nativeEvents.push(event.event);
+        },
+      }, context({
+        stream: (_url, init) => {
+          sent = true;
+          assertEquals(JSON.parse(init!.body!).service_tier, "ultrafast");
+          assertEquals(init?.headers?.["x-codex-routing-hint"], "model=test;tier=ultrafast");
+          return { status: 200, headers: {}, lines: sse(["data: " + JSON.stringify(terminal)]) };
+        },
+      }));
+      assertEquals(sent, allowed);
+      assertEquals(result.status, allowed ? "completed" : "request-error");
+      assertEquals(nativeEvents, native && allowed ? [terminal] : []);
+    }
+  }
 });
 
 Deno.test("Fast applies to native Responses without changing explicit tiers or request prefixes", () => {

@@ -36,9 +36,7 @@ impl PluginRegistry {
         let mut providers = Vec::new();
         for provider in &entry.definition.providers {
             let stored = self
-                .inner
-                .state
-                .models(plugin_id, &provider.id)
+                .provider_models(plugin_id, provider)
                 .await
                 .unwrap_or_default();
             let configured = self.provider_configured(entry, provider).await;

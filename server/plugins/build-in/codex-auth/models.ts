@@ -81,6 +81,12 @@ export function parseOfficialModels(body: unknown): ModelDefinition[] {
       capabilities: {
         images: true,
         reasoningEfforts: efforts,
+        serviceTiers: Array.isArray(model.service_tiers)
+          ? [...new Set(model.service_tiers.flatMap((tier) => {
+            const id = object(tier)?.id;
+            return id === "priority" || id === "ultrafast" ? [id] : [];
+          }))]
+          : [],
         ...(defaultEffort && efforts.includes(defaultEffort) ? { defaultReasoningEffort: defaultEffort } : {}),
       },
     });
