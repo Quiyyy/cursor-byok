@@ -4,12 +4,11 @@ mod package;
 mod prepare;
 #[cfg(test)]
 mod tests;
-mod verified;
 mod windows;
 
 use super::{settings, CursorHarness};
 use crate::{
-    local_app::native_agent::{NativeAgent, NativeCheck},
+    local_app::native_agent::{NativeAgent, NativeCapabilities, NativeCheck},
     Error, Result,
 };
 use parking_lot::RwLock;
@@ -29,7 +28,7 @@ use tokio_util::sync::CancellationToken;
 pub enum Phase {
     #[default]
     Idle,
-    Unverified,
+    UpToDate,
     Checking,
     Downloading,
     Verifying,
@@ -48,6 +47,7 @@ pub struct Candidate {
     pub id: String,
     pub version: String,
     pub commit: String,
+    pub capabilities: Option<NativeCapabilities>,
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Status {
@@ -56,9 +56,6 @@ pub struct Status {
     pub enabled: bool,
     pub current_version: Option<String>,
     pub current_commit: Option<String>,
-    pub verified_release: Option<verified::VerifiedRelease>,
-    pub current_verified: bool,
-    pub unverified_version: Option<String>,
     pub phase: Phase,
     pub busy: bool,
     pub can_cancel: bool,
@@ -73,7 +70,6 @@ struct Prepared {
     release: package::Release,
     sha256: String,
     patch_revision: String,
-    stage: String,
     check: NativeCheck,
 }
 impl Prepared {
@@ -82,16 +78,16 @@ impl Prepared {
             id: format!("{}-{}", self.sha256, self.patch_revision),
             version: self.check.version.clone(),
             commit: self.check.commit.clone(),
+            capabilities: self.check.capabilities,
         }
     }
     fn validate(&self) -> Result<()> {
         self.release.validate()?;
-        uuid::Uuid::parse_str(self.stage.strip_prefix("stage-").unwrap_or_default())
-            .map_err(|e| Error::Config(e.to_string()))?;
         if self.sha256.len() != 64
             || !self.sha256.bytes().all(|b| b.is_ascii_hexdigit())
             || self.check.version != self.release.version
-            || !verified::supports_build(&self.check.version, &self.check.commit)
+            || self.check.commit.trim().is_empty()
+            || self.check.files.is_empty()
         {
             return Err(Error::Config("invalid cached Cursor update".into()));
         }
@@ -114,7 +110,6 @@ struct Progress {
     total: Option<u64>,
     prepared: Option<Prepared>,
     error: Option<String>,
-    unverified_version: Option<String>,
 }
 pub(super) struct Runtime {
     root: PathBuf,
@@ -193,14 +188,8 @@ impl Runtime {
     }
 }
 
-pub(crate) fn ensure_verified_installation(app: &Path) -> Result<()> {
-    let product = package::Product::read(app)?;
-    if !verified::supports_build(&product.version, &product.commit) {
-        return Err(Error::Config(format!(
-            "Cursor {} has not been verified for managed takeover; this BYOK build supports Cursor {} with the built-in Harness",
-            product.version, verified::latest().version
-        )));
-    }
+pub(super) fn ensure_managed_installation(app: &Path) -> Result<()> {
+    package::Product::read(app)?;
     ensure_management_settings()
 }
 
@@ -210,7 +199,7 @@ fn ensure_management_settings() -> Result<()> {
         .iter()
         .all(|(key, value)| current.get(key) == Some(value))
     {
-        return Err(Error::Config("Managed Cursor update settings are not applied; disable and re-enable management to restore the verified built-in Harness configuration".into()));
+        return Err(Error::Config("Managed Cursor update settings are not applied; disable and re-enable management to restore managed editor and built-in Harness settings".into()));
     }
     Ok(())
 }
@@ -248,9 +237,6 @@ impl CursorHarness {
             enabled: saved.enabled,
             current_version: current.as_ref().ok().map(|p| p.version.clone()),
             current_commit: current.as_ref().ok().map(|p| p.commit.clone()),
-            verified_release: windows::supported().then_some(verified::latest()),
-            current_verified: current.as_ref().is_ok_and(|p| verified::supports_build(&p.version, &p.commit)),
-            unverified_version: progress.unverified_version.clone(),
             phase: progress.phase,
             busy,
             can_cancel: runtime
@@ -379,7 +365,6 @@ impl CursorHarness {
             p.bytes = 0;
             p.total = None;
             p.prepared = None;
-            p.unverified_version = None;
         }
         let harness = self.clone();
         tokio::spawn(async move {

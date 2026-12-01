@@ -26,6 +26,18 @@
         }
       ]
     },
+    "020a081e6a354f3c": {
+      "source": "Cursor · 手动选模",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorTakeover.tsx",
+          "line": 119,
+          "column": 151
+        }
+      ]
+    },
     "023810003eb4563d": {
       "source": "{count} 个模型",
       "kind": "template",
@@ -83,22 +95,32 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 382,
+          "line": 386,
           "column": 171
         }
       ]
     },
-    "03ea8b6462049483": {
-      "source": "已验证组合：Cursor {version} · 内置 Harness",
-      "kind": "template",
-      "placeholders": [
-        "version"
-      ],
+    "03791b92c783c4de": {
+      "source": "此版本无法自动应用默认模型。新建对话后，请先手动选择 BYOK 模型再发送。",
+      "kind": "text",
+      "placeholders": [],
       "refs": [
         {
-          "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 52,
-          "column": 49
+          "file": "features/cursor/capabilities.ts",
+          "line": 5,
+          "column": 58
+        }
+      ]
+    },
+    "03d822120655621c": {
+      "source": "此版本的 BYOK 搜索适配不可用。其他模型工具可继续使用。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/capabilities.ts",
+          "line": 6,
+          "column": 55
         }
       ]
     },
@@ -127,8 +149,8 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 51,
-          "column": 45
+          "line": 52,
+          "column": 47
         }
       ]
     },
@@ -203,8 +225,20 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 195,
+          "line": 196,
           "column": 27
+        }
+      ]
+    },
+    "05e3dfee4a583936": {
+      "source": "安装包已通过签名和接管结构检查，可以安装",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/CursorUpdateSettingsCard.tsx",
+          "line": 20,
+          "column": 26
         }
       ]
     },
@@ -239,7 +273,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 19,
+          "line": 20,
           "column": 21
         }
       ]
@@ -284,7 +318,7 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 481,
+          "line": 485,
           "column": 73
         }
       ]
@@ -296,7 +330,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 492,
+          "line": 496,
           "column": 89
         }
       ]
@@ -337,7 +371,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 23,
+          "line": 24,
           "column": 29
         }
       ]
@@ -403,7 +437,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 17,
+          "line": 18,
           "column": 30
         }
       ]
@@ -507,7 +541,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 48,
+          "line": 49,
           "column": 125
         }
       ]
@@ -577,7 +611,7 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 491,
+          "line": 495,
           "column": 36
         }
       ]
@@ -589,7 +623,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 45,
+          "line": 52,
           "column": 43
         }
       ]
@@ -601,12 +635,12 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 124,
+          "line": 132,
           "column": 90
         },
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 159,
+          "line": 168,
           "column": 94
         }
       ]
@@ -636,7 +670,7 @@
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
           "line": 86,
-          "column": 108
+          "column": 115
         }
       ]
     },
@@ -669,18 +703,6 @@
         }
       ]
     },
-    "16080ec0b4b5292a": {
-      "source": "未找到受支持的 Cursor 安装",
-      "kind": "text",
-      "placeholders": [],
-      "refs": [
-        {
-          "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 51,
-          "column": 112
-        }
-      ]
-    },
     "16d0d7e2b332af72": {
       "source": "总调用：{count}",
       "kind": "template",
@@ -702,7 +724,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 18,
+          "line": 19,
           "column": 28
         }
       ]
@@ -828,7 +850,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 439,
+          "line": 443,
           "column": 14
         }
       ]
@@ -864,7 +886,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 382,
+          "line": 386,
           "column": 49
         }
       ]
@@ -987,7 +1009,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 397,
+          "line": 401,
           "column": 40
         }
       ]
@@ -1030,7 +1052,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 485,
+          "line": 489,
           "column": 89
         }
       ]
@@ -1140,20 +1162,8 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 42,
+          "line": 49,
           "column": 45
-        }
-      ]
-    },
-    "2735abc0a7c64d84": {
-      "source": "官方新版本尚未通过验收，未下载或安装",
-      "kind": "text",
-      "placeholders": [],
-      "refs": [
-        {
-          "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 13,
-          "column": 31
         }
       ]
     },
@@ -1180,7 +1190,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 16,
+          "line": 17,
           "column": 30
         }
       ]
@@ -1214,7 +1224,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 317,
+          "line": 318,
           "column": 49
         }
       ]
@@ -1267,7 +1277,7 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 484,
+          "line": 488,
           "column": 186
         }
       ]
@@ -1296,12 +1306,12 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 414,
+          "line": 418,
           "column": 56
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 440,
+          "line": 444,
           "column": 20
         },
         {
@@ -1347,7 +1357,7 @@
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
           "line": 86,
-          "column": 85
+          "column": 92
         },
         {
           "file": "features/settings/PricingSettingsCard.tsx",
@@ -1434,7 +1444,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 498,
+          "line": 502,
           "column": 70
         }
       ]
@@ -1487,7 +1497,7 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 441,
+          "line": 445,
           "column": 21
         }
       ]
@@ -1557,7 +1567,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 410,
+          "line": 414,
           "column": 36
         }
       ]
@@ -1569,7 +1579,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 483,
+          "line": 487,
           "column": 77
         }
       ]
@@ -1605,12 +1615,12 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 430,
+          "line": 434,
           "column": 35
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 433,
+          "line": 437,
           "column": 41
         }
       ]
@@ -1745,7 +1755,7 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 396,
+          "line": 400,
           "column": 35
         },
         {
@@ -1757,18 +1767,6 @@
           "file": "features/plugins/PluginResourcePanels.tsx",
           "line": 377,
           "column": 53
-        }
-      ]
-    },
-    "38c68a43c1c4c17b": {
-      "source": "当前版本未经验证；启用管理后会暂停原生接管，账号、模型管理和外部 API 仍可使用。",
-      "kind": "text",
-      "placeholders": [],
-      "refs": [
-        {
-          "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 53,
-          "column": 96
         }
       ]
     },
@@ -1866,7 +1864,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 17,
+          "line": 18,
           "column": 31
         }
       ]
@@ -1983,7 +1981,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 383,
+          "line": 387,
           "column": 257
         }
       ]
@@ -2000,17 +1998,17 @@
         },
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 136,
+          "line": 144,
           "column": 19
         },
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 163,
+          "line": 172,
           "column": 80
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 414,
+          "line": 418,
           "column": 46
         },
         {
@@ -2191,7 +2189,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 16,
+          "line": 17,
           "column": 26
         }
       ]
@@ -2203,7 +2201,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 25,
+          "line": 26,
           "column": 27
         }
       ]
@@ -2216,12 +2214,12 @@
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
           "line": 65,
-          "column": 166
+          "column": 169
         },
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
           "line": 86,
-          "column": 53
+          "column": 60
         }
       ]
     },
@@ -2270,7 +2268,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 204,
+          "line": 205,
           "column": 27
         }
       ]
@@ -2325,7 +2323,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 399,
+          "line": 403,
           "column": 36
         }
       ]
@@ -2414,7 +2412,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 484,
+          "line": 488,
           "column": 34
         }
       ]
@@ -2446,7 +2444,7 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 418,
+          "line": 422,
           "column": 269
         }
       ]
@@ -2458,7 +2456,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 24,
+          "line": 25,
           "column": 29
         }
       ]
@@ -2506,7 +2504,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 333,
+          "line": 334,
           "column": 16
         },
         {
@@ -2593,7 +2591,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 47,
+          "line": 54,
           "column": 52
         }
       ]
@@ -2659,17 +2657,17 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 387,
+          "line": 391,
           "column": 21
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 388,
+          "line": 392,
           "column": 22
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 395,
+          "line": 399,
           "column": 73
         }
       ]
@@ -2707,7 +2705,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 247,
+          "line": 248,
           "column": 13
         }
       ]
@@ -2829,7 +2827,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 156,
+          "line": 165,
           "column": 100
         }
       ]
@@ -2858,7 +2856,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 312,
+          "line": 313,
           "column": 50
         }
       ]
@@ -2928,7 +2926,7 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 484,
+          "line": 488,
           "column": 83
         }
       ]
@@ -2940,7 +2938,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 143,
+          "line": 152,
           "column": 20
         }
       ]
@@ -2964,7 +2962,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 21,
+          "line": 22,
           "column": 31
         }
       ]
@@ -3116,8 +3114,8 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 353,
-          "column": 22
+          "line": 357,
+          "column": 24
         }
       ]
     },
@@ -3290,12 +3288,12 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 355,
+          "line": 359,
           "column": 52
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 360,
+          "line": 364,
           "column": 62
         }
       ]
@@ -3348,7 +3346,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 510,
+          "line": 520,
           "column": 23
         }
       ]
@@ -3413,12 +3411,12 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 334,
+          "line": 335,
           "column": 45
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 392,
+          "line": 396,
           "column": 68
         },
         {
@@ -3435,8 +3433,8 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 133,
-          "column": 25
+          "line": 141,
+          "column": 31
         }
       ]
     },
@@ -3499,6 +3497,18 @@
           "file": "features/settings/SettingsPage.tsx",
           "line": 106,
           "column": 55
+        }
+      ]
+    },
+    "68e282dadcd4e935": {
+      "source": "当前没有可用的 Cursor 更新",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/CursorUpdateSettingsCard.tsx",
+          "line": 14,
+          "column": 31
         }
       ]
     },
@@ -3695,7 +3705,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 44,
+          "line": 51,
           "column": 28
         }
       ]
@@ -3721,7 +3731,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 153,
+          "line": 162,
           "column": 95
         }
       ]
@@ -3745,7 +3755,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 15,
+          "line": 16,
           "column": 32
         }
       ]
@@ -3769,12 +3779,12 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 43,
+          "line": 44,
           "column": 20
         },
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 46,
+          "line": 47,
           "column": 24
         }
       ]
@@ -3815,7 +3825,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 25,
+          "line": 26,
           "column": 61
         }
       ]
@@ -3894,7 +3904,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 89,
+          "line": 90,
           "column": 11
         }
       ]
@@ -3906,7 +3916,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 500,
+          "line": 510,
           "column": 43
         }
       ]
@@ -3930,12 +3940,12 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 327,
+          "line": 328,
           "column": 115
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 402,
+          "line": 406,
           "column": 111
         }
       ]
@@ -3988,7 +3998,7 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 479,
+          "line": 483,
           "column": 67
         }
       ]
@@ -4079,7 +4089,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 20,
+          "line": 21,
           "column": 28
         }
       ]
@@ -4118,7 +4128,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 445,
+          "line": 455,
           "column": 21
         }
       ]
@@ -4169,7 +4179,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 245,
+          "line": 246,
           "column": 11
         }
       ]
@@ -4271,18 +4281,6 @@
         }
       ]
     },
-    "863c07b83ac50fde": {
-      "source": "请在系统设置的「Cursor 版本管理」中查看已验证版本和更新配置。",
-      "kind": "text",
-      "placeholders": [],
-      "refs": [
-        {
-          "file": "features/cursor/CursorTakeover.tsx",
-          "line": 152,
-          "column": 49
-        }
-      ]
-    },
     "86a63f23a076b11e": {
       "source": "外观",
       "kind": "text",
@@ -4314,7 +4312,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 24,
+          "line": 25,
           "column": 41
         }
       ]
@@ -4401,7 +4399,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 324,
+          "line": 325,
           "column": 18
         }
       ]
@@ -4425,7 +4423,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 46,
+          "line": 53,
           "column": 47
         }
       ]
@@ -4485,7 +4483,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 127,
+          "line": 135,
           "column": 64
         }
       ]
@@ -4509,7 +4507,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 147,
+          "line": 156,
           "column": 20
         }
       ]
@@ -4547,8 +4545,20 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 499,
+          "line": 503,
           "column": 87
+        }
+      ]
+    },
+    "9092842a83cd788d": {
+      "source": "请在「设置 → 集成 → Cursor 版本管理」中检查更新设置。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorTakeover.tsx",
+          "line": 161,
+          "column": 49
         }
       ]
     },
@@ -4559,7 +4569,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 383,
+          "line": 387,
           "column": 271
         }
       ]
@@ -4703,12 +4713,12 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 382,
+          "line": 386,
           "column": 243
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 398,
+          "line": 402,
           "column": 36
         }
       ]
@@ -4732,7 +4742,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 453,
+          "line": 457,
           "column": 11
         }
       ]
@@ -4802,7 +4812,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 22,
+          "line": 23,
           "column": 29
         }
       ]
@@ -4864,7 +4874,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 156,
+          "line": 165,
           "column": 83
         }
       ]
@@ -4963,12 +4973,12 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 328,
+          "line": 329,
           "column": 59
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 400,
+          "line": 404,
           "column": 34
         },
         {
@@ -5002,7 +5012,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 43,
+          "line": 50,
           "column": 33
         }
       ]
@@ -5153,7 +5163,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 256,
+          "line": 257,
           "column": 22
         }
       ]
@@ -5187,20 +5197,6 @@
         }
       ]
     },
-    "a1fe0d0612582b4e": {
-      "source": "未提供安装的新版本：{version}",
-      "kind": "template",
-      "placeholders": [
-        "version"
-      ],
-      "refs": [
-        {
-          "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 54,
-          "column": 51
-        }
-      ]
-    },
     "a25188ae35e60138": {
       "source": "移除筛选结果",
       "kind": "text",
@@ -5220,12 +5216,12 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 417,
+          "line": 421,
           "column": 20
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 424,
+          "line": 428,
           "column": 193
         },
         {
@@ -5282,7 +5278,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 156,
+          "line": 165,
           "column": 38
         }
       ]
@@ -5361,7 +5357,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 177,
+          "line": 178,
           "column": 15
         }
       ]
@@ -5373,7 +5369,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 325,
+          "line": 326,
           "column": 16
         }
       ]
@@ -5440,7 +5436,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 418,
+          "line": 422,
           "column": 281
         }
       ]
@@ -5452,7 +5448,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 14,
+          "line": 15,
           "column": 29
         }
       ]
@@ -5565,13 +5561,13 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 47,
+          "line": 54,
           "column": 32
         },
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 133,
-          "column": 45
+          "line": 141,
+          "column": 51
         }
       ]
     },
@@ -5584,6 +5580,18 @@
           "file": "shared/ui/ModelSelect.tsx",
           "line": 245,
           "column": 67
+        }
+      ]
+    },
+    "ac35898a503074dc": {
+      "source": "尚无更新检查结果",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/CursorUpdateSettingsCard.tsx",
+          "line": 13,
+          "column": 25
         }
       ]
     },
@@ -5628,8 +5636,8 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 140,
-          "column": 42
+          "line": 149,
+          "column": 46
         }
       ]
     },
@@ -5668,7 +5676,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 382,
+          "line": 386,
           "column": 132
         }
       ]
@@ -5685,7 +5693,7 @@
         },
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 125,
+          "line": 133,
           "column": 10
         },
         {
@@ -5709,7 +5717,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 55,
+          "line": 53,
           "column": 42
         }
       ]
@@ -5747,7 +5755,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 56,
+          "line": 55,
           "column": 119
         }
       ]
@@ -5805,7 +5813,7 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 424,
+          "line": 428,
           "column": 49
         }
       ]
@@ -6019,7 +6027,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 321,
+          "line": 322,
           "column": 61
         },
         {
@@ -6029,7 +6037,7 @@
         },
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 48,
+          "line": 49,
           "column": 97
         }
       ]
@@ -6041,7 +6049,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 163,
+          "line": 172,
           "column": 103
         }
       ]
@@ -6131,7 +6139,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 248,
+          "line": 249,
           "column": 13
         }
       ]
@@ -6184,12 +6192,12 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 429,
+          "line": 433,
           "column": 45
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 432,
+          "line": 436,
           "column": 42
         }
       ]
@@ -6244,7 +6252,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 448,
+          "line": 452,
           "column": 70
         }
       ]
@@ -6297,7 +6305,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 41,
+          "line": 48,
           "column": 23
         }
       ]
@@ -6345,7 +6353,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 410,
+          "line": 414,
           "column": 24
         }
       ]
@@ -6396,7 +6404,7 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 404,
+          "line": 408,
           "column": 25
         },
         {
@@ -6478,18 +6486,6 @@
           "file": "features/calls/CallDetails.tsx",
           "line": 25,
           "column": 10
-        }
-      ]
-    },
-    "ce68a990ed940b90": {
-      "source": "固定编辑器和内置 Harness，仅安装经过验收的官方版本。关闭后恢复原来的更新配置。",
-      "kind": "text",
-      "placeholders": [],
-      "refs": [
-        {
-          "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 44,
-          "column": 19
         }
       ]
     },
@@ -6618,7 +6614,7 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 429,
+          "line": 433,
           "column": 27
         }
       ]
@@ -6630,12 +6626,12 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 418,
+          "line": 422,
           "column": 241
         },
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 56,
+          "line": 55,
           "column": 61
         },
         {
@@ -6710,18 +6706,6 @@
         }
       ]
     },
-    "d691cfcb7473a141": {
-      "source": "尚无待安装的已验证更新",
-      "kind": "text",
-      "placeholders": [],
-      "refs": [
-        {
-          "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 12,
-          "column": 25
-        }
-      ]
-    },
     "d6b1f203680f5496": {
       "source": "留空使用 adaptive thinking",
       "kind": "text",
@@ -6767,7 +6751,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 426,
+          "line": 430,
           "column": 27
         }
       ]
@@ -6803,7 +6787,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 165,
+          "line": 174,
           "column": 18
         }
       ]
@@ -7039,8 +7023,8 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 353,
-          "column": 53
+          "line": 354,
+          "column": 26
         }
       ]
     },
@@ -7288,7 +7272,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 426,
+          "line": 430,
           "column": 44
         }
       ]
@@ -7300,8 +7284,20 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 166,
+          "line": 175,
           "column": 16
+        }
+      ]
+    },
+    "ec6d6f91140a67b7": {
+      "source": "已保存默认模型。此版本需要在新对话中手动选择模型。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 356,
+          "column": 19
         }
       ]
     },
@@ -7338,7 +7334,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 163,
+          "line": 172,
           "column": 53
         }
       ]
@@ -7364,6 +7360,18 @@
           "file": "features/plugins/PluginResourcePanels.tsx",
           "line": 373,
           "column": 144
+        }
+      ]
+    },
+    "eec1d3a4fe93ac65": {
+      "source": "暂停编辑器和内置 Harness 的自动更新，手动检查并安装官方更新。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/CursorUpdateSettingsCard.tsx",
+          "line": 45,
+          "column": 19
         }
       ]
     },
@@ -7405,7 +7413,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 18,
+          "line": 19,
           "column": 31
         }
       ]
@@ -7417,7 +7425,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 319,
+          "line": 320,
           "column": 18
         }
       ]
@@ -7429,12 +7437,12 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 112,
-          "column": 45
+          "line": 120,
+          "column": 51
         },
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 116,
+          "line": 124,
           "column": 25
         }
       ]
@@ -7557,7 +7565,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 39,
+          "line": 40,
           "column": 29
         }
       ]
@@ -7629,7 +7637,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 26,
+          "line": 27,
           "column": 10
         },
         {
@@ -7836,18 +7844,6 @@
           "file": "shell/AppLayout.tsx",
           "line": 49,
           "column": 25
-        }
-      ]
-    },
-    "febbd572e29239fc": {
-      "source": "已验证版本已准备好，可以更新",
-      "kind": "text",
-      "placeholders": [],
-      "refs": [
-        {
-          "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 19,
-          "column": 26
         }
       ]
     },

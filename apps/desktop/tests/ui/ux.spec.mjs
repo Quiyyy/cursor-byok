@@ -30,6 +30,23 @@ test("takeover shows the pending operation until the server confirms the switch"
   }
 });
 
+test("optional Cursor features can be unavailable while takeover stays enabled", async ({ page, app }) => {
+  await page.route("**/api/harness/cursor/status", route => route.fulfill({ json: {
+    ca: "ready", integration: "enabled", settings_applied: true,
+    capabilities: { defaultModel: false, webSearch: false },
+  } }));
+  await page.goto(`${app.origin}/__byok-api__/#/models`);
+  await expect(page.getByRole("switch", { name: "Cursor 接管" })).toBeChecked();
+  await expect(page.getByText("Cursor · 手动选模", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "查看接入诊断" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("正常生效")).toBeVisible();
+  await expect(dialog.getByText("此版本无法自动应用默认模型。新建对话后，请先手动选择 BYOK 模型再发送。")).toBeVisible();
+  await expect(dialog.getByText("此版本的 BYOK 搜索适配不可用。其他模型工具可继续使用。")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "重新应用接管" })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "初始化 CA" })).toHaveCount(0);
+});
+
 for (const takeoverEnabled of [false, true]) {
   test(`failed model tests keep quick start unverified with takeover ${takeoverEnabled ? "on" : "off"}`, async ({ page, app }) => {
     await page.setViewportSize({ width: 820, height: 558 });

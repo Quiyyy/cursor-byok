@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import type { CursorUpdatePhase } from "../../shared/api";
+import type { CursorUpdateCandidate, CursorUpdatePhase } from "../../shared/api";
+import { capabilityNotices } from "../cursor/capabilities";
 import { cursorUpdateStore, useCursorUpdateStore } from "../cursor/updateState";
 import { Button } from "../../shared/ui/Button";
 import { ConfirmDialog } from "../../shared/ui/ConfirmDialog";
@@ -9,14 +10,14 @@ import styles from "./CursorUpdateSettingsCard.module.scss";
 
 function phaseLabel(phase: CursorUpdatePhase) {
   switch (phase) {
-    case "idle": return t("尚无待安装的已验证更新");
-    case "unverified": return t("官方新版本尚未通过验收，未下载或安装");
+    case "idle": return t("尚无更新检查结果");
+    case "up_to_date": return t("当前没有可用的 Cursor 更新");
     case "checking": return t("正在检查 Cursor 更新…");
     case "downloading": return t("正在下载官方安装包…");
     case "verifying": return t("正在验证安装包…");
     case "extracting": return t("正在准备兼容性检查…");
     case "validating": return t("正在检查接管兼容性…");
-    case "ready": return t("已验证版本已准备好，可以更新");
+    case "ready": return t("安装包已通过签名和接管结构检查，可以安装");
     case "closing": return t("正在等待 Cursor 正常退出…");
     case "installing": return t("正在安装 Cursor 更新…");
     case "patching": return t("正在恢复并验证接管…");
@@ -28,7 +29,7 @@ function phaseLabel(phase: CursorUpdatePhase) {
 
 export function CursorUpdateSettingsCard() {
   const { status, pending, error } = useCursorUpdateStore();
-  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [confirmCandidate, setConfirmCandidate] = useState<CursorUpdateCandidate | null>(null);
   const [confirmManagement, setConfirmManagement] = useState<boolean | null>(null);
   const [confirmRecovery, setConfirmRecovery] = useState(false);
   useEffect(() => { void cursorUpdateStore.refresh(); }, []);
@@ -41,19 +42,18 @@ export function CursorUpdateSettingsCard() {
       <div className={styles.row}>
         <div className={styles.description}>
           <strong>{t("由 BYOK 管理 Cursor 更新")}</strong>
-          <small>{t("固定编辑器和内置 Harness，仅安装经过验收的官方版本。关闭后恢复原来的更新配置。")}</small>
+          <small>{t("暂停编辑器和内置 Harness 的自动更新，手动检查并安装官方更新。")}</small>
         </div>
         <Switch label={t("由 BYOK 管理 Cursor 更新")} checked={status?.enabled ?? false} disabled={!status || (!status.supported && !status.enabled) || busy || status.recovery_required} onChange={setConfirmManagement} />
       </div>
       {!status ? error ? <Button size="small" onClick={() => void cursorUpdateStore.refresh()}>{t("重试")}</Button> : <small>{t("正在读取 Cursor 更新状态…")}</small> : <>
         <div className={styles.row}>
           <div className={styles.description}>
-            <span>{status.current_version ? t("当前 Cursor 版本 {version}", { version: status.current_version }) : t("未找到受支持的 Cursor 安装")}</span>
-            {status.verified_release && <small>{t("已验证组合：Cursor {version} · 内置 Harness", { version: status.verified_release.version })}</small>}
-            {status.current_version && status.supported && !status.current_verified && <small>{t("当前版本未经验证；启用管理后会暂停原生接管，账号、模型管理和外部 API 仍可使用。")}</small>}
-            {status.unverified_version && <small>{t("未提供安装的新版本：{version}", { version: status.unverified_version })}</small>}
+            {status.current_version && <span>{t("当前 Cursor 版本 {version}", { version: status.current_version })}</span>}
             {status.candidate && <small>{t("候选版本 {version}", { version: status.candidate.version })}</small>}
+            {capabilityNotices(status.candidate?.capabilities).map(notice => <small key={notice}>{notice}</small>)}
             <small role="status">{pending && !status.busy ? t("处理中…") : status.supported ? phaseLabel(status.phase) : t("目前仅支持 Windows x64 稳定渠道的用户安装版。")}</small>
+            {!status.supported && status.unsupported_reason && <small>{status.unsupported_reason}</small>}
           </div>
           <div className={styles.actions}>
             {status.recovery_required
@@ -62,7 +62,7 @@ export function CursorUpdateSettingsCard() {
                 ? <Button size="small" disabled={pending} onClick={() => void cursorUpdateStore.cancel()}>{t("取消检查")}</Button>
                 : <>
                   <Button size="small" disabled={!status.supported || busy} onClick={() => void cursorUpdateStore.check()}>{t("检查更新")}</Button>
-                  {status.candidate && <Button size="small" variant="primary" disabled={busy || !status.enabled} onClick={() => setConfirmId(status.candidate!.id)}>{t("更新并重启 Cursor")}</Button>}
+                  {status.candidate && <Button size="small" variant="primary" disabled={busy || !status.enabled} onClick={() => setConfirmCandidate(status.candidate)}>{t("更新并重启 Cursor")}</Button>}
                 </>}
           </div>
         </div>
@@ -83,9 +83,10 @@ export function CursorUpdateSettingsCard() {
       <p>{t("请先保存 Cursor 中的工作。若 Cursor 正在运行，会请求正常退出并重新打开，以应用编辑器和 Harness 更新设置；取消退出将保留原配置。")}</p>
       <p>{t("此操作不会安装或降级 Cursor。新版本仍需单独检查并确认安装。")}</p>
     </ConfirmDialog>
-    <ConfirmDialog open={confirmId !== null} title={t("更新并重启 Cursor")} cancelLabel={t("取消")} confirmLabel={t("开始更新")} busy={busy} onCancel={() => setConfirmId(null)} onConfirm={() => {
-      const id = confirmId; setConfirmId(null); if (id) void cursorUpdateStore.install(id);
+    <ConfirmDialog open={confirmCandidate !== null} title={t("更新并重启 Cursor")} cancelLabel={t("取消")} confirmLabel={t("开始更新")} busy={busy} onCancel={() => setConfirmCandidate(null)} onConfirm={() => {
+      setConfirmCandidate(null); if (confirmCandidate) void cursorUpdateStore.install(confirmCandidate.id);
     }}>
+      {capabilityNotices(confirmCandidate?.capabilities).map(notice => <p key={notice}>{notice}</p>)}
       <p>{t("请先保存 Cursor 中的工作。应用会请求 Cursor 正常退出，更新并恢复接管后再启动一次；如果你取消退出，更新也会停止。")}</p>
     </ConfirmDialog>
   </TitledCard>;

@@ -88,7 +88,7 @@ pub(super) fn official_package_url(value: &str) -> bool {
 }
 
 pub(super) async fn latest(store: &Store, current: &Product) -> Result<Option<Release>> {
-    // BYOK's verified catalog owns rollout; the official API still requires a cohort value.
+    // Use a stable, non-identifying cohort for the official update service.
     let cohort = uuid::Uuid::nil();
     let url = format!(
         "https://api2.cursor.sh/updates/api/update/win32-x64-user/cursor/{}/{cohort}/stable",
@@ -232,11 +232,11 @@ fn reserved_windows_name(part: &str) -> bool {
 
 pub(super) fn extract(
     installer: &Path,
-    output: &Path,
+    stage: &tempfile::TempDir,
     cancel: &CancellationToken,
 ) -> Result<PathBuf> {
-    // Always use a fresh directory. The parser never executes Pascal or registry actions.
-    fs::create_dir(output)?;
+    // The caller owns this fresh staging directory and drops it on failure or cancellation.
+    let output = stage.path();
     let mut archive = inno::Inno::open(installer)
         .map_err(|e| Error::Config(format!("read Cursor installer: {e}")))?;
     let mut destinations = BTreeMap::new();
@@ -335,12 +335,8 @@ mod tests {
         super::super::windows::verify(dir.path(), &path)
             .await
             .unwrap();
-        let app = extract(
-            &path,
-            &dir.path().join("candidate"),
-            &CancellationToken::new(),
-        )
-        .unwrap();
+        let stage = tempfile::tempdir_in(dir.path()).unwrap();
+        let app = extract(&path, &stage, &CancellationToken::new()).unwrap();
         let product = Product::read(&app).unwrap();
         assert_eq!(product.name, "Cursor");
         assert!(app

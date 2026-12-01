@@ -108,7 +108,7 @@ async fn fixture() -> (tempfile::TempDir, crate::store::Store, axum::Router) {
 }
 
 #[tokio::test]
-async fn managed_native_gateway_rejects_unverified_cursor_without_changing_takeover_intent() {
+async fn managed_native_gateway_requires_current_installation_without_changing_takeover_intent() {
     let (directory, store, router) = fixture().await;
     let app = directory.path().join("cursor/resources/app");
     std::fs::create_dir_all(&app).unwrap();
@@ -116,7 +116,7 @@ async fn managed_native_gateway_rejects_unverified_cursor_without_changing_takeo
         app.join("product.json"),
         json!({
             "nameShort":"Cursor", "target":"user", "quality":"stable",
-            "version":"3.30.8", "commit":"unverified-build"
+            "version":"3.30.8", "commit":"new-build"
         })
         .to_string(),
     )
@@ -149,7 +149,7 @@ async fn managed_native_gateway_rejects_unverified_cursor_without_changing_takeo
     let response = router.clone().oneshot(request()).await.unwrap();
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let body = to_bytes(response.into_body(), 4096).await.unwrap();
-    assert!(String::from_utf8_lossy(&body).contains("has not been verified"));
+    assert!(String::from_utf8_lossy(&body).contains("restart managed takeover"));
     assert!(store.cursor_takeover_enabled().await.unwrap());
     assert_eq!(store.models().await.unwrap().len(), 1);
     management.enabled = false;

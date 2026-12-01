@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import Module, { createRequire } from 'node:module';
-import { BundlePatch } from './bundle-patch.mjs';
+import { BundlePatch, UnsupportedOptionalBoundary } from './bundle-patch.mjs';
 import { patchAgentHost, patchLocalRuntime } from './patch.mjs';
 import { catalogEntry } from './catalog.mjs';
 import { patchWorkbench, patchHostEnablement } from './workbench.mjs';
@@ -25,21 +25,6 @@ function readSource(app, file) {
 }
 // Only the native bundles need expensive full-file AST transforms. The Workbench
 // and product checksum are cheap to regenerate from the current installation.
-function patchHostBundles(host, owner, bridge) {
-  const patch = new BundlePatch(owner.original);
-  const moduleId = patchHostControl(patch);
-  const searchModuleId = exposeHostSearch(patch);
-  if (owner === host) {
-    patchAgentHost(patch, bridge, {moduleId, searchModuleId, chunkIds: []});
-    return {main: patch.apply()};
-  }
-  const chunk = patch.apply();
-  const main = new BundlePatch(host.original);
-  const chunkIds = hostControlChunks(main, Number(path.basename(owner.file, '.js')));
-  patchAgentHost(main, bridge, {moduleId, searchModuleId, chunkIds});
-  return {main: main.apply(), chunk};
-}
-
 function nativeBundles(host, runtime, owner, directory, cache) {
   const separate = owner.file !== host.file;
   const inputs = separate ? [host, runtime, owner] : [host, runtime];
@@ -48,28 +33,44 @@ function nativeBundles(host, runtime, owner, directory, cache) {
   if (cache) {
     try {
       const saved = JSON.parse(read(cache.file));
-      if (saved.key === key && saved.files.length === inputs.length &&
+      if (saved.key === key && typeof saved.webSearch === 'boolean' && saved.files.length === inputs.length &&
           saved.files.every(file => typeof file.source === 'string' && hash(file.source) === file.sha256)) {
-        return {sources: saved.files.map(file => file.source), cached: true};
+        return {sources: saved.files.map(file => file.source), webSearch: saved.webSearch, cached: true};
       }
     } catch { /* A missing or damaged cache can be regenerated from the installation. */ }
   }
 
   const bridge = path.join(directory, 'route.cjs');
-  const patchedHost = patchHostBundles(host, owner, bridge);
-  const sources = [
-    patchedHost.main,
-    patchLocalRuntime(runtime.original, bridge, path.join(directory, 'search.cjs')),
-  ];
-  if (separate) sources.push(patchedHost.chunk);
+  const local = patchLocalRuntime(runtime.original, bridge, path.join(directory, 'search.cjs'));
+  const main = new BundlePatch(host.original);
+  const chunk = separate ? new BundlePatch(owner.original) : main;
+  const moduleId = patchHostControl(chunk);
+  const chunkIds = separate ? hostControlChunks(main, Number(path.basename(owner.file, '.js'))) : [];
+  const bindSearch = patchAgentHost(main, bridge, {moduleId, chunkIds});
+  // Search spans up to three files. Keep its changes together, or retain each
+  // bundle's original search behavior while applying just the core edits.
+  let webSearch = local.withSearch !== undefined;
+  if (webSearch) {
+    const hostEdits = main.edits.length, chunkEdits = chunk.edits.length;
+    try {
+      bindSearch(exposeHostSearch(chunk));
+    } catch (error) {
+      if (!(error instanceof UnsupportedOptionalBoundary)) throw error;
+      main.edits.length = hostEdits;
+      chunk.edits.length = chunkEdits;
+      webSearch = false;
+    }
+  }
+  const sources = [main.apply(), webSearch ? local.withSearch : local.core];
+  if (separate) sources.push(chunk.apply());
   if (cache) {
     try {
-      write(cache.file, JSON.stringify({key, files: sources.map(source => ({source, sha256: hash(source)}))}));
+      write(cache.file, JSON.stringify({key, webSearch, files: sources.map(source => ({source, sha256: hash(source)}))}));
     } catch (error) {
       console.error('Could not save Cursor native patch cache:', error.message);
     }
   }
-  return {sources, cached: false};
+  return {sources, webSearch, cached: false};
 }
 
 function prepare(app, directory, readEntry, cache) {
@@ -80,25 +81,35 @@ function prepare(app, directory, readEntry, cache) {
     .filter(entry => entry.original.includes('contextInjection:') && entry.original.includes('onInjectionStateChange'));
   if (candidates.length !== 1) throw Error('Unsupported Cursor: expected one native turn control bundle');
   const owner = candidates[0];
-  const {sources, cached} = nativeBundles(entries[0], entries[1], owner, directory, cache);
+  const {sources, webSearch, cached} = nativeBundles(entries[0], entries[1], owner, directory, cache);
   if (owner.file !== baseFiles[0]) entries.push(owner);
   const files = entries.map(entry => entry.file);
   const current = entries.map(entry => entry.current);
   const originals = entries.map(entry => entry.original);
-  const generated = [sources[0], sources[1], patchHostEnablement(patchWorkbench(originals[2]))];
+  const enabledWorkbench = patchHostEnablement(originals[2]);
+  let workbench = enabledWorkbench, defaultModel = true;
+  try {
+    workbench = patchWorkbench(enabledWorkbench);
+  } catch (error) {
+    // The optional Workbench locator parses small candidate expressions cut out
+    // of a bundle. A changed call shape can leave an unparseable fragment.
+    if (!(error instanceof UnsupportedOptionalBoundary) && error.code !== 'BABEL_PARSER_SYNTAX_ERROR') throw error;
+    defaultModel = false;
+  }
+  const generated = [sources[0], sources[1], workbench];
   const product = JSON.parse(originals[3]);
   if (product.checksums?.['vs/workbench/workbench.desktop.main.js']) {
     product.checksums['vs/workbench/workbench.desktop.main.js'] = crypto.createHash('sha256').update(generated[2]).digest('base64').replace(/=+$/, '');
   }
   generated.push(JSON.stringify(product, null, 2));
   if (owner.file !== baseFiles[0]) generated.push(sources[2]);
-  return {files, current, originals, generated, product, cached};
+  return {files, current, originals, generated, product, cached, capabilities: {defaultModel, webSearch}};
 }
 
-// Structural/package preflight is not a substitute for the maintainer's live-run acceptance.
+// Preflight exercises native model factories without starting an Agent.
 export async function check(appPath, directory) {
   const app = fs.realpathSync(appPath);
-  const {files, originals, generated, product} = prepare(app, directory, file => {
+  const {files, originals, generated, product, capabilities} = prepare(app, directory, file => {
     const original = readSource(app, file);
     return {file, original, current:original};
   });
@@ -121,7 +132,7 @@ export async function check(appPath, directory) {
     const client = new Client({localProvider:{kind:'http',endpoints:[{baseUrl:'http://127.0.0.1:1/v1',apiKey:'fixture'}]}, defaultModel:details, availableModels:()=>[details], privacyMode:2, customHeaders:{}, maxRetries:10, enableSmartModeClassifier:true});
     if (typeof client.run !== 'function') throw Error('Native client Run entry is unavailable');
   } finally { Module._load = load; }
-  return {version:product.version, commit:product.commit, files:files.map((file,i)=>({file,sha256:hash(originals[i])}))};
+  return {version:product.version, commit:product.commit, capabilities, files:files.map((file,i)=>({file,sha256:hash(originals[i])}))};
 }
 
 export function verify(appPath, directory) {
@@ -130,7 +141,7 @@ export function verify(appPath, directory) {
   for (const [i, entry] of manifest.files.entries()) {
     if (hash(readSource(app, entry.file)) !== entry.patched || hash(read(path.join(base, `original-${i}.js`))) !== entry.original) throw Error(`Cursor BYOK installed file verification failed: ${entry.file}`);
   }
-  return {version:manifest.version, commit:manifest.commit, files:manifest.files.map(entry=>({file:entry.file,sha256:entry.original}))};
+  return {version:manifest.version, commit:manifest.commit, capabilities:manifest.capabilities, files:manifest.files.map(entry=>({file:entry.file,sha256:entry.original}))};
 }
 export function install(appPath, directory, restore = false, revision) {
   directory = path.resolve(directory);
@@ -166,10 +177,11 @@ export function install(appPath, directory, restore = false, revision) {
     };
   }
   const cache = revision ? {file: path.join(base, 'native-bundles.json'), revision} : undefined;
-  const {files, current, originals, generated, product, cached} = prepare(app, directory, readEntry, cache);
+  const {files, current, originals, generated, product, cached, capabilities} = prepare(app, directory, readEntry, cache);
   const manifest = {
     version: product.version,
     commit: product.commit,
+    capabilities,
     files: files.map((file, i) => ({
       file,
       original: hash(originals[i]),

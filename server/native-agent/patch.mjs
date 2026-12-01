@@ -1,7 +1,7 @@
 // Locate private runtime entry points structurally; keep native state and execution intact.
 import { parse } from '../../apps/desktop/node_modules/@babel/parser/lib/index.js';
 import gm from '../../apps/desktop/node_modules/@babel/generator/lib/index.js';
-import { BundlePatch } from './bundle-patch.mjs';
+import { BundlePatch, UnsupportedOptionalBoundary } from './bundle-patch.mjs';
 import { patchHostSearch, patchLocalSearch } from './search-patch.mjs';
 import { patchLocalControl } from './control-patch.mjs';
 const generate = gm.default ?? gm;
@@ -41,17 +41,18 @@ export function patchAgentHost(patch, bridgePath, control) {
   const method = routers[0].body.body.find(m => m.key?.name === 'run');
   if (!method.async || method.params.length !== 1 || method.params[0].type !== 'Identifier') throw Error('Unsupported Cursor Run signature');
   const turn = method.params[0].name;
-  let loader;
+  let loader, bindSearch;
   patch.withFactoryScope(factory, scope => {
     loader = scope.scope.generateUid('byokRequire');
     const start = factory.body.directives.at(-1)?.end ?? factory.body.start + 1;
     patch.replace(start, start, `const ${loader}=${factory.params[2].name};`);
-    patchHostSearch(patch, scope, routers[0], control.searchModuleId);
+    bindSearch = moduleId => patchHostSearch(patch, scope, routers[0], moduleId);
   });
   const injection = `if ((${turn}.runOptions.requestedModel?.modelId||${turn}.modelDetails?.modelId)?.startsWith('byok:')) return require(${JSON.stringify(bridgePath)}).run(${turn}, () => require('../../cursor-local-agent-runtime/dist/main.js'), () => require('vscode').cursor.getPrivacyModeEnum(), this.__byokCreateWebSearch, async()=>{await Promise.all(${JSON.stringify(control.chunkIds)}.map(id=>${loader}.e(id)));return ${loader}(${control.moduleId}).__byokControl;}, (__byok,controlled)=>new ${adapters[0].id.name}(__byok.client).run({...controlled,modelDetails:__byok.details,runOptions:__byok.options}));`;
   const prefix = parse(`async function inject(){${injection}}`).program.body[0].body.body;
   const patchedMethod = {...method, body: {...method.body, body: [...prefix, ...method.body.body]}};
   patch.replace(method.start, method.end, generate(patchedMethod, {compact: true}).code);
+  return bindSearch;
 }
 function exposeNativeClient(patch) {
   const {source} = patch;
@@ -86,6 +87,14 @@ export function patchLocalRuntime(source, bridgePath, searchPath) {
   patchLocalControl(patch);
   exposeNativeClient(patch);
   patchTaskModels(patch, bridgePath);
-  patchLocalSearch(patch, searchPath);
-  return patch.apply();
+  // Keep both outputs until the Host side of WebSearch has been located. The
+  // multi-megabyte runtime AST can be released before parsing the Host bundles.
+  const core = patch.apply();
+  try {
+    patchLocalSearch(patch, searchPath);
+    return {core, withSearch: patch.apply()};
+  } catch (error) {
+    if (!(error instanceof UnsupportedOptionalBoundary)) throw error;
+    return {core};
+  }
 }

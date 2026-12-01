@@ -64,6 +64,7 @@ pub struct CursorHarnessStatus {
     pub proxy_url: Option<String>,
     pub ca_install_command: Option<String>,
     pub compatibility_error: Option<String>,
+    pub capabilities: Option<native_agent::NativeCapabilities>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -131,9 +132,10 @@ impl CursorHarness {
         let configured_models = models.len();
         let enabled_models = configured_models;
         let desired = self.inner.store.cursor_takeover_enabled().await?;
-        let native_ready = self.inner.native.is_current().await;
+        let capabilities = self.inner.native.current_capabilities().await;
+        let native_ready = capabilities.is_some();
         let compatibility_error = if self.inner.store.cursor_update_settings().await?.enabled {
-            update::ensure_verified_installation(self.inner.native.app_path())
+            update::ensure_managed_installation(self.inner.native.app_path())
                 .err()
                 .map(|e| e.to_string())
         } else {
@@ -169,6 +171,7 @@ impl CursorHarness {
             proxy_url,
             ca_install_command: self.inner.ca.install_command(),
             compatibility_error,
+            capabilities,
         })
     }
 
@@ -219,8 +222,9 @@ impl CursorHarness {
     }
 
     async fn enable(&self) -> Result<()> {
-        if self.inner.store.cursor_update_settings().await?.enabled {
-            update::ensure_verified_installation(self.inner.native.app_path())?;
+        let managed = self.inner.store.cursor_update_settings().await?.enabled;
+        if managed {
+            update::ensure_managed_installation(self.inner.native.app_path())?;
         }
         if !matches!(self.inner.ca.state()?, CaState::Ready) {
             return Err(Error::Config(
@@ -233,6 +237,9 @@ impl CursorHarness {
             .read()
             .ok_or_else(|| Error::Config("desktop management server is not ready".into()))?;
         self.inner.native.enable(backend_addr).await?;
+        if managed {
+            self.inner.native.verify_catalog().await?;
+        }
         self.enable_transport(backend_addr).await
     }
 

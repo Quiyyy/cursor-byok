@@ -6,32 +6,29 @@ impl CursorHarness {
         let current = package::Product::read(self.inner.native.app_path())?;
         let release = tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),r=package::latest(&self.inner.store,&current)=>r?};
         let Some(release) = release else {
-            runtime.phase(Phase::Idle);
+            runtime.phase(Phase::UpToDate);
             return Ok(());
         };
-        self.prepare_verified_release(release, cancel).await
+        self.prepare_release(release, cancel).await
     }
 
-    pub(super) async fn prepare_verified_release(
+    pub(super) async fn prepare_release(
         &self,
         release: package::Release,
         cancel: CancellationToken,
     ) -> Result<()> {
         let runtime = &self.inner.update;
-        if !verified::supports_version(&release.version) {
-            let mut progress = runtime.progress.write();
-            progress.phase = Phase::Unverified;
-            progress.unverified_version = Some(release.version);
-            return Ok(());
-        }
+        release.validate()?;
         let directory = runtime.package_dir(&release);
         tokio::fs::create_dir_all(&directory).await?;
         let installer = directory.join("installer.exe");
         if let Ok(bytes) = tokio::fs::read(directory.join("ready.json")).await {
             if let Ok(prepared) = serde_json::from_slice::<Prepared>(&bytes) {
                 if prepared.validate().is_ok()
+                    && prepared.release.version == release.version
                     && prepared.release.url == release.url
                     && prepared.patch_revision == NativeAgent::patch_revision()
+                    && prepared.check.capabilities.is_some()
                     && package::checksum(&installer).is_ok_and(|hash| hash == prepared.sha256)
                 {
                     runtime.phase(Phase::Verifying);
@@ -64,33 +61,16 @@ impl CursorHarness {
         .await?;
         runtime.phase(Phase::Verifying);
         tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),r=windows::verify(&runtime.root,&installer)=>r?};
-        runtime.phase(Phase::Extracting);
-        let stage = format!("stage-{}", uuid::Uuid::new_v4());
-        let destination = directory.join(&stage);
-        let archive = installer.clone();
-        let cancel_extract = cancel.clone();
-        let app = tokio::task::spawn_blocking(move || {
-            package::extract(&archive, &destination, &cancel_extract)
-        })
-        .await
-        .map_err(|e| Error::Config(format!("Cursor extraction failed: {e}")))??;
-        let product = package::Product::read(&app)?;
-        if product.version != release.version
-            || !verified::supports_build(&product.version, &product.commit)
-        {
-            return Err(Error::Config(
-                "Cursor package is not the maintainer-verified build".into(),
-            ));
-        }
-        runtime.phase(Phase::Validating);
-        let check = tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),r=self.inner.native.check_candidate(&app)=>r?};
+        let check = self
+            .preflight_signed_package(&installer, &release, cancel.clone())
+            .await?;
         let prepared = Prepared {
             release,
             sha256,
-            stage,
             check,
             patch_revision: NativeAgent::patch_revision(),
         };
+        prepared.validate()?;
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
@@ -99,5 +79,47 @@ impl CursorHarness {
         p.prepared = Some(prepared);
         p.phase = Phase::Ready;
         Ok(())
+    }
+
+    pub(super) async fn preflight_signed_package(
+        &self,
+        installer: &Path,
+        release: &package::Release,
+        cancel: CancellationToken,
+    ) -> Result<NativeCheck> {
+        let runtime = &self.inner.update;
+        runtime.phase(Phase::Extracting);
+        // Retain only the signed installer and its check report after preflight.
+        let destination = tempfile::Builder::new()
+            .prefix("stage-")
+            .tempdir_in(&runtime.root)?;
+        let installer = installer.to_path_buf();
+        let cancel_extract = cancel.clone();
+        let (_stage, app) = tokio::task::spawn_blocking(move || -> Result<_> {
+            let app = package::extract(&installer, &destination, &cancel_extract)?;
+            Ok((destination, app))
+        })
+        .await
+        .map_err(|e| Error::Config(format!("Cursor extraction failed: {e}")))??;
+        let product = package::Product::read(&app)?;
+        if product.version != release.version {
+            return Err(Error::Config(format!(
+                "Official update advertised Cursor {} but the signed package contains {}",
+                release.version, product.version
+            )));
+        }
+        runtime.phase(Phase::Validating);
+        let check = tokio::select! {
+            _ = cancel.cancelled() => return Err(Error::Cancelled),
+            result = self.inner.native.check_candidate(&app) => result.map_err(|error| {
+                Error::Config(format!("Cursor {} native compatibility preflight failed: {error}", product.version))
+            })?,
+        };
+        if check.version != product.version || check.commit != product.commit {
+            return Err(Error::Config(
+                "Cursor build changed during native preflight".into(),
+            ));
+        }
+        Ok(check)
     }
 }

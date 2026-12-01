@@ -2,8 +2,9 @@
 import { parse, parseExpression } from '../../apps/desktop/node_modules/@babel/parser/lib/index.js';
 import tm from '../../apps/desktop/node_modules/@babel/traverse/lib/index.js';
 import gm from '../../apps/desktop/node_modules/@babel/generator/lib/index.js';
+import { UnsupportedOptionalBoundary } from './bundle-patch.mjs';
 const traverse = tm.default ?? tm, generate = gm.default ?? gm;
-const unsupported = () => {throw Error('Unsupported Cursor new-conversation model boundary');};
+const unsupported = () => {throw new UnsupportedOptionalBoundary('Unsupported Cursor new-conversation model boundary');};
 
 // Installed only while takeover is enabled. Keep Cursor's remote-workspace policy;
 // the Host still chooses the original backend route for ordinary official models.
