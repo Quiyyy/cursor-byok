@@ -6,7 +6,7 @@ COPY apps/desktop/package.json apps/desktop/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY apps/desktop/index.html apps/desktop/tsconfig.json apps/desktop/tsconfig.node.json apps/desktop/vite.config.ts ./
 COPY apps/desktop/plugins/ plugins/
-COPY apps/desktop/public/ public/
+COPY apps/desktop/src-tauri/icons/icon-small.svg src-tauri/icons/icon-small.svg
 COPY apps/desktop/src/ src/
 RUN npm run build
 
@@ -14,13 +14,9 @@ FROM rust:1-bookworm AS server
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY server/ server/
-COPY apps/desktop/src-tauri/Cargo.toml apps/desktop/src-tauri/Cargo.toml
-COPY apps/desktop/src-tauri/build.rs apps/desktop/src-tauri/build.rs
-COPY apps/desktop/src-tauri/src/ apps/desktop/src-tauri/src/
-COPY apps/desktop/src-tauri/capabilities/ apps/desktop/src-tauri/capabilities/
-COPY apps/desktop/src-tauri/icons/ apps/desktop/src-tauri/icons/
-COPY apps/desktop/src-tauri/tauri.conf.json apps/desktop/src-tauri/tauri.conf.json
-COPY protocols/cursor/ protocols/cursor/
+COPY apps/desktop/src-tauri/ apps/desktop/src-tauri/
+COPY crates/semble-core/ crates/semble-core/
+COPY support/benchmarks/semble/ support/benchmarks/semble/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
@@ -39,6 +35,7 @@ COPY --from=server /tmp/cursor-server /usr/local/bin/cursor-server
 COPY --from=web /src/apps/desktop/dist/ /app/console/
 
 ENV CURSOR_LISTEN_ADDR=0.0.0.0:3000 \
+    CURSOR_BYOK_DATA_DIR=/data \
     CURSOR_DATABASE_URL=sqlite:///data/cursor-server.db \
     CURSOR_CONSOLE_DIR=/app/console \
     RUST_LOG=cursor_server=info

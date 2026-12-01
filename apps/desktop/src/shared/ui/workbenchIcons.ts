@@ -1,6 +1,6 @@
 import type { IconifyIcon } from "@iconify/react/offline";
 
-// Lucide glyphs from the existing @iconify/json dependency, bundled offline.
+// Lucide glyphs bundled for offline use.
 const outline = (body: string): IconifyIcon => ({
   width: 24,
   height: 24,

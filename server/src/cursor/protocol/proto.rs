@@ -1,4 +1,4 @@
-//! Minimal wire records for Commit and service errors; Agent contracts stay in Cursor.
+//! Minimal wire records for Commit and connectivity checks; Agent contracts stay in Cursor.
 pub mod aiserver {
     pub mod v1 {
         /// Commit message generation request. Only the fields the local
@@ -35,45 +35,5 @@ pub mod aiserver {
         /// answers as connected.
         #[derive(Clone, Copy, PartialEq, ::prost::Message)]
         pub struct IsConnectedResponse {}
-
-        #[derive(Clone, PartialEq, ::prost::Message)]
-        pub struct CustomErrorDetails {
-            #[prost(string, tag = "1")]
-            pub title: String,
-            #[prost(string, tag = "2")]
-            pub detail: String,
-            #[prost(bool, optional, tag = "3")]
-            pub allow_command_links_potentially_unsafe_please_only_use_for_handwritten_trusted_markdown:
-                Option<bool>,
-            #[prost(bool, optional, tag = "4")]
-            pub is_retryable: Option<bool>,
-            #[prost(bool, optional, tag = "5")]
-            pub show_request_id: Option<bool>,
-            #[prost(bool, optional, tag = "6")]
-            pub should_show_immediate_error: Option<bool>,
-        }
-
-        #[derive(Clone, PartialEq, ::prost::Message)]
-        pub struct ErrorDetails {
-            #[prost(enumeration = "error_details::Error", tag = "1")]
-            pub error: i32,
-            #[prost(message, optional, tag = "2")]
-            pub details: Option<CustomErrorDetails>,
-            #[prost(bool, optional, tag = "3")]
-            pub is_expected: Option<bool>,
-        }
-
-        pub mod error_details {
-            #[derive(
-                Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration,
-            )]
-            #[repr(i32)]
-            pub enum Error {
-                Unspecified = 0,
-                CustomMessage = 29,
-                ProviderError = 57,
-                Internal = 59,
-            }
-        }
     }
 }
