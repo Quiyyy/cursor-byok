@@ -1,5 +1,6 @@
 import { prepareOAuth2Resource } from "cursor-byok:oauth";
 import type { JsonValue, PluginContext } from "cursor-byok:plugin";
+import { ResourceAuthError } from "cursor-byok:resource";
 import type {
   ResourceDraft,
   ResourceImportFile,
@@ -139,7 +140,9 @@ export function prepareAccount(
   context: PluginContext,
 ): Promise<ResourcePatch | null> {
   return prepareOAuth2Resource(resource, rejectedResource, context, {
-    name: "Grok", tokenUrl: TOKEN_URL, client: { client_id: CLIENT_ID },
+    name: "Grok",
+    tokenUrl: TOKEN_URL,
+    client: { client_id: CLIENT_ID },
   });
 }
 
@@ -265,9 +268,7 @@ export async function refreshAccount(
   });
   if (response.status < 200 || response.status >= 300) {
     if (response.status === 401) {
-      return {
-        state: { status: "invalid", message: "Grok authorization expired; sign in again" },
-      };
+      throw new ResourceAuthError("Grok billing rejected the access token");
     }
     if (
       (response.status === 403 || response.status === 429) &&
@@ -319,7 +320,9 @@ function collectCredentials(value: unknown, output: CredentialCandidate[]): void
     firstText(item, ["refresh_token", "refreshToken"]);
   const displayName = firstText(item, ["email", "display_name", "displayName", "name"]) ??
     firstText(tokens, ["email", "display_name", "displayName", "name"]);
-  output.push({ accessToken, refreshToken, displayName });
+  const expiresAtMs = number(tokens.expiresAtMs) ?? resetAtMs(tokens.expires_at) ??
+    number(item.expiresAtMs) ?? resetAtMs(item.expires_at);
+  output.push({ accessToken, refreshToken, displayName, ...(expiresAtMs ? { expiresAtMs } : {}) });
 }
 
 export function parseCredentialFiles(files: ResourceImportFile[]): {

@@ -161,23 +161,41 @@ impl PluginRegistry {
                 let record = self
                     .prepare_resource(entry, executable, resource_type, record, None)
                     .await?;
-                Some(record.snapshot(resource_type))
+                Some(record)
             }
             None => None,
         };
-        let resource_id = resource
-            .as_ref()
-            .and_then(|r| r["id"].as_str())
-            .map(str::to_owned);
-        let value = self
-            .worker(entry, executable)
-            .await
-            .invoke(
+        let resource_id = resource.as_ref().map(|r| r.id.clone());
+        let worker = self.worker(entry, executable).await;
+        let list = |record: Option<&ResourceRecord>| {
+            let snapshot = record
+                .zip(provider.resource_type.as_deref())
+                .map(|(r, kind)| r.snapshot(kind));
+            worker.invoke(
                 "models.list",
-                serde_json::json!({ "providerId": provider.id, "resource": resource }),
+                serde_json::json!({ "providerId": provider.id, "resource": snapshot }),
                 CancellationToken::new(),
             )
-            .await?;
+        };
+        let mut value = list(resource.as_ref()).await?;
+        if value.get("status").and_then(|s| s.as_str()) == Some("auth-error") {
+            if let (Some(record), Some(kind)) = (resource, provider.resource_type.as_deref()) {
+                if find_resource(entry, kind)?.can_prepare {
+                    let renewed = self
+                        .prepare_resource(entry, executable, kind, record.clone(), Some(record))
+                        .await?;
+                    value = list(Some(&renewed)).await?;
+                }
+            }
+            if value.get("status").and_then(|s| s.as_str()) == Some("auth-error") {
+                return Err(Error::Provider(
+                    value["message"]
+                        .as_str()
+                        .unwrap_or("Model catalog authentication failed")
+                        .into(),
+                ));
+            }
+        }
         let definitions = value
             .as_array()
             .ok_or_else(|| Error::Protocol("plugin models.list must return an array".into()))?;

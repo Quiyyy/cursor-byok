@@ -88,36 +88,69 @@ impl PluginRegistry {
                 "plugin '{plugin_id}' resource '{resource_type}' does not support refresh"
             )));
         }
-        let record = self
+        let mut record = self
             .find_record(plugin_id, resource_type, resource_id)
             .await?;
-        self.prepare_resource(&entry, &executable, resource_type, record, None)
-            .await?;
-        let lock = self
-            .preparation_lock(plugin_id, resource_type, resource_id)
-            .await;
-        let _guard = lock.lock().await;
-        let record = self
-            .find_record(plugin_id, resource_type, resource_id)
-            .await?;
-        let value = self
-            .worker(&entry, &executable)
-            .await
-            .invoke(
+        let mut rejected = None;
+        loop {
+            let retrying = rejected.is_some();
+            self.prepare_resource(&entry, &executable, resource_type, record, rejected.take())
+                .await?;
+            let lock = self
+                .preparation_lock(plugin_id, resource_type, resource_id)
+                .await;
+            let _guard = lock.lock().await;
+            record = self
+                .find_record(plugin_id, resource_type, resource_id)
+                .await?;
+            let value = self.worker(&entry, &executable).await.invoke(
                 "resource.refresh",
-                serde_json::json!({
-                    "resourceType": resource_type,
-                    "resource": record.snapshot(resource_type),
-                }),
+                serde_json::json!({"resourceType": resource_type, "resource": record.snapshot(resource_type)}),
                 CancellationToken::new(),
-            )
-            .await?;
-        let patch: ResourcePatch = serde_json::from_value(value)?;
-        self.inner
-            .state
-            .apply_patch_if_current(plugin_id, resource_type, &record, patch)
+            ).await?;
+            if value["status"] == "auth-error" {
+                if retrying || !resource.can_prepare {
+                    let message = value["message"]
+                        .as_str()
+                        .unwrap_or("Account refresh was rejected");
+                    return Err(Error::Provider(message.to_owned()));
+                }
+                rejected = Some(record.clone());
+                continue;
+            }
+            let patch: ResourcePatch = serde_json::from_value(value)?;
+            self.inner
+                .state
+                .apply_patch_if_current(plugin_id, resource_type, &record, patch)
+                .await?;
+            return Ok(());
+        }
+    }
+
+    /// A provider result can arrive while another request is exchanging a rotating token.
+    pub(super) async fn apply_provider_patch(
+        &self,
+        plugin: &str,
+        kind: &str,
+        record: &ResourceRecord,
+        patch: ResourcePatch,
+    ) -> Result<()> {
+        let lock = self.preparation_lock(plugin, kind, &record.id).await;
+        let _guard = lock.lock().await;
+        let key = format!("{plugin}/{kind}/{}", record.id);
+        if !self
+            .inner
+            .pending_preparations
+            .lock()
             .await
-            .map(|_| ())
+            .contains_key(&key)
+        {
+            self.inner
+                .state
+                .apply_patch_if_current(plugin, kind, record, patch)
+                .await?;
+        }
+        Ok(())
     }
 
     pub async fn resource_action(

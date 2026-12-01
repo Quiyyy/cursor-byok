@@ -1,4 +1,5 @@
 import type { ModelDefinition, ModelSupport } from "cursor-byok:model";
+import { ResourceAuthError } from "cursor-byok:resource";
 import { accountData } from "./resources.ts";
 
 const LANGUAGE_MODELS_URL = "https://api.x.ai/v1/language-models";
@@ -63,10 +64,12 @@ export const grokModels: ModelSupport = {
       authorization: `Bearer ${data.accessToken}`,
     };
     const errors: string[] = [];
+    let rejected = 0;
     for (const url of [LANGUAGE_MODELS_URL, MODELS_URL]) {
       try {
         const response = await context.network.fetch(url, { method: "GET", headers });
         if (response.status < 200 || response.status >= 300) {
+          if (response.status === 401) rejected++;
           throw new Error(`HTTP ${response.status}`);
         }
         let body: unknown;
@@ -83,6 +86,8 @@ export const grokModels: ModelSupport = {
         errors.push(`${url}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    throw new Error(`Grok model discovery failed: ${errors.join("; ")}`);
+    const message = `Grok model discovery failed: ${errors.join("; ")}`;
+    if (rejected === errors.length) throw new ResourceAuthError(message);
+    throw new Error(message);
   },
 };

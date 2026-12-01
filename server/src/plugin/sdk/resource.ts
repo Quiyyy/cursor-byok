@@ -35,6 +35,9 @@ export type ResourcePatch = {
   state?: ResourceState;
 };
 
+/** From refresh or model discovery, requests one host-managed credential renewal. */
+export class ResourceAuthError extends Error {}
+
 export type ResourceMetric = {
   id: string;
   label: LocalizedText;

@@ -80,6 +80,7 @@ export async function prepareOAuth2Resource(
   }
   const refreshToken = text(data.refreshToken);
   if (!refreshToken) {
+    if (!rejected && !expired() && !invalid) return null;
     return failure(`${options.name} refresh token is missing; sign in again`, true);
   }
   for (let attempt = 0; attempt < 3; attempt++) {

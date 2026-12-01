@@ -155,6 +155,34 @@ async fn registration_survives_failed_exchange_and_reconnect_selects_only_the_au
 
 #[tokio::test]
 #[ignore = "requires DENO_TEST_EXECUTABLE"]
+async fn callback_reauthorization_rejects_a_different_account() {
+    let (_root, registry) = registration_fixture().await;
+    let target = registry
+        .select_resource("dev.refresh", "account")
+        .await
+        .unwrap();
+    let begun = registry
+        .oauth_begin("dev.refresh", "account", "browser", Some(&target.id))
+        .await
+        .unwrap();
+    assert!(matches!(
+        callback(&registry, &begun, "accepted").await,
+        OAuthPollResponse::Failed { .. }
+    ));
+    let records = registry
+        .inner
+        .state
+        .resources("dev.refresh", "account")
+        .await
+        .unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].id, target.id);
+    assert_eq!(records[0].private_data, target.private_data);
+    stop_workers(&registry).await;
+}
+
+#[tokio::test]
+#[ignore = "requires DENO_TEST_EXECUTABLE"]
 async fn cancelling_authorization_releases_callback_and_does_not_create_an_account() {
     let (_root, registry) = registration_fixture().await;
     let before = registry

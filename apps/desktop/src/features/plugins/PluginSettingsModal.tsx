@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { api, pluginText, type PluginDescriptor } from "../../shared/api";
 import { pluginsStore } from "./state";
 import { useI18n } from "../../i18n/store";
@@ -34,8 +34,11 @@ export function PluginSettingsModal({ plugin, initialTab, initialProviderId, onA
   const running = useRef(false);
   const providers = plugin.providers.filter((candidate) => candidate.hasModels);
   const provider = providers.find((candidate) => candidate.id === providerId) ?? providers[0];
-  const canSync = provider && (!provider.resourceType || plugin.resources.some((resource) =>
-    resource.type === provider.resourceType && resource.resources.length > 0));
+  const accounts = plugin.resources.find((resource) => resource.type === provider?.resourceType)?.resources ?? [];
+  const selectedAccount = accounts.find((account) => account.selected);
+  const needsAuthorization = selectedAccount ? selectedAccount.state.status === "invalid"
+    : accounts.length > 0 && accounts.every((account) => account.state.status === "invalid");
+  const canSync = provider && (!provider.resourceType || accounts.length > 0);
   const allModels = providers.flatMap((candidate) => candidate.models.map((model) => ({ provider: candidate, model })));
   const pending = allModels.filter(({ model }) => changes[model.id] !== undefined && changes[model.id] !== model.enabled);
   const providerModels = provider?.models ?? [];
@@ -47,6 +50,10 @@ export function PluginSettingsModal({ plugin, initialTab, initialProviderId, onA
   const visible = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
   const busy = operation !== null || accountBusy;
   const canAdd = plugin.resources.some((resource) => resource.add.length > 0);
+  const accountReauthorized = useCallback((syncError?: string) => {
+    setError(syncError ? t("账号已保存，但同步模型失败：{error}", { error: syncError }) : null);
+    if (!syncError) message(t("账号已重新授权"));
+  }, [message]);
 
   const run = async (nextOperation: "save" | "sync", task: () => Promise<void>) => {
     if (running.current) return;
@@ -107,6 +114,10 @@ export function PluginSettingsModal({ plugin, initialTab, initialProviderId, onA
             : <span>{pluginText(provider.displayName, locale)}</span>}
           <Button size="small" disabled={busy || !canSync || pending.length > 0} onClick={() => void run("sync", async () => { await api.syncPluginModels(plugin.id, provider.id); })}>{operation === "sync" ? t("正在同步…") : t("同步模型")}</Button>
         </div>
+        {needsAuthorization && <div className={styles.toolbar}>
+          <span>{t("连接账号需要重新授权")}</span>
+          <Button size="small" disabled={busy} onClick={() => setTab("accounts")}>{t("管理账号")}</Button>
+        </div>}
         <div className={styles.toolbar}>
           <TextInput aria-label={t("搜索模型")} placeholder={t("搜索模型")} value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} />
           <Button size="small" disabled={busy || !filtered.length} onClick={() => setFiltered(true)}>{t("添加筛选结果")}</Button>
@@ -127,7 +138,7 @@ export function PluginSettingsModal({ plugin, initialTab, initialProviderId, onA
     </div>}
   >
     {tab === "accounts"
-      ? <PluginAccountsPanel plugin={plugin} onBusyChange={setAccountBusy} />
+      ? <PluginAccountsPanel plugin={plugin} onBusyChange={setAccountBusy} onReauthorized={accountReauthorized} />
       : <div className={styles.catalog}>
         {visible.map((model) => <div className={styles.model} key={model.id}>
           <Checkbox checked={changes[model.id] ?? model.enabled} disabled={busy} label={model.displayName} onChange={(enabled) => setChanges((current) => ({ ...current, [model.id]: enabled }))} />

@@ -234,6 +234,23 @@ Deno.test("credential import accepts Grok credential JSON files", () => {
   assertEquals(warnings, ["broken.json: not valid JSON"]);
 });
 
+Deno.test("imported opaque credentials keep their expiry for proactive renewal", async () => {
+  const expiry = 1_900_000_000_000;
+  for (
+    const entry of [
+      { accessToken: "opaque", expiresAtMs: expiry },
+      { tokens: { access_token: "opaque" }, expires_at: expiry / 1000 },
+    ]
+  ) {
+    const { credentials } = parseCredentialFiles([{
+      name: "fixture.json",
+      content: JSON.stringify(entry),
+    }]);
+    const draft = await credentialDraft(credentials[0]);
+    assertEquals((draft.privateData as Record<string, unknown>).expiresAtMs, expiry);
+  }
+});
+
 Deno.test("credit usage percent is inverted to remaining and drives cooling", () => {
   const quota = parseGrokUsage({
     config: {

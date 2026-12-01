@@ -1,5 +1,7 @@
 import type { JsonValue, NetworkResponse, PluginContext } from "cursor-byok:plugin";
 import type { ResourcePatch, ResourceSnapshot } from "cursor-byok:resource";
+import { ResourceAuthError } from "cursor-byok:resource";
+import { grokModels } from "./models.ts";
 import { prepareAccount, refreshAccount, RESOURCE_TYPE } from "./resources.ts";
 import { grokProvider } from "./provider.ts";
 
@@ -199,6 +201,29 @@ Deno.test("quota denial remains a quota error, not an expired login", async () =
     context(async () => response(403, { error: "spending-limit" })),
   );
   assert(patch.state?.status === "cooling" && data(patch).refreshToken === "refresh-old");
+});
+
+Deno.test("billing and catalog 401s request renewal without declaring the login invalid", async () => {
+  for (
+    const lookup of [
+      refreshAccount,
+      (resource: ResourceSnapshot, ctx: PluginContext) => grokModels.list({ resource }, ctx),
+    ]
+  ) {
+    try {
+      await lookup(account(3600), context(async () => response(401, {})));
+      throw new Error("expected authentication rejection");
+    } catch (error) {
+      assert(error instanceof ResourceAuthError);
+    }
+  }
+});
+
+Deno.test("access-only credentials remain usable until expiry or an actual rejection", async () => {
+  const resource = account(60);
+  resource.privateData = { ...data(resource), refreshToken: null };
+  assert(await prepareAccount(resource, null, unexpected) === null);
+  assert((await prepareAccount(resource, resource, unexpected))?.state?.status === "invalid");
 });
 
 const reasoningCases: Array<[string, string | null, string | undefined]> = [

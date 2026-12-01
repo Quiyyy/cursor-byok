@@ -57,6 +57,7 @@ struct RegistryInner {
 }
 
 struct OAuthSession {
+    target_resource_id: Option<String>,
     plugin_id: String,
     resource_type: String,
     method_id: String,

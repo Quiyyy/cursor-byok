@@ -50,7 +50,7 @@ Model names can be edited directly. Common operations remain in the row; groupin
 
 ![Account connections on the Plugins page](./images/accounts-en.png)
 
-Account management and the model catalog share one dialog. Catalog selections take effect when saved. Credentials that have been revoked by a provider require signing in again.
+Account management and the model catalog share one dialog. Catalog selections take effect when saved. If authorization expires, choose **Reauthorize** on the existing account and sign in to the same account to keep its model configuration.
 
 ## How requests flow
 

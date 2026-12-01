@@ -1,5 +1,6 @@
 use super::*;
 use crate::store::Store;
+mod account_recovery;
 mod authorization;
 mod siwc;
 mod streaming;
