@@ -150,9 +150,18 @@ test('routing uses the real model family, preserves parameters and leaves offici
     assert.equal(turn.runOptions.requestedModel.parameters.pop().value, value);
   }
   turn.runOptions.requestedModel.parameters[0].value = '200k';
-  turn.runOptions.requestedModel.parameters.push({id:'speed',value:'ultrafast'});
-  await route(turn, () => native, () => 2, undefined, config);
-  assert.equal(options.customHeaders['x-byok-fast'], 'ultrafast');
+  for (const [id, value, expected] of [
+    ['speed','fast','true'],
+    ['service_tier','default','false'],
+    ['service_tier','priority','true'],
+    ['service_tier','ultrafast','ultrafast'],
+  ]) {
+    turn.runOptions.requestedModel.parameters.push({id,value});
+    await route(turn, () => native, () => 2, undefined, config);
+    assert.equal(options.customHeaders['x-byok-fast'], expected);
+    turn.runOptions.requestedModel.parameters.pop();
+  }
+  turn.runOptions.requestedModel.parameters.push({id:'service_tier',value:'ultrafast'});
   serviceTiers = ['priority'];
   await assert.rejects(route(turn, () => native, () => 2, undefined, config), /Ultrafast is unavailable/);
   turn.runOptions.requestedModel.parameters.pop();
@@ -207,10 +216,15 @@ test('account service tiers replace native speed options and preserve reasoning 
   ]});
   for (const tiers of [[], ['priority'], ['priority','ultrafast']]) {
     const entry = catalogEntry(source, {cursorId:'byok:test', serviceTiers:tiers, reasoningEfforts:['low','high']}).toJson();
-    const speeds = entry.parameterDefinitions.find(p=>p.id==='speed');
+    const speeds = entry.parameterDefinitions.find(p=>p.id==='service_tier');
     assert.deepEqual(speeds?.parameterType.enumParameter.values.map(v=>v.value) ?? [],
-      tiers.length ? ['standard',...tiers.map(t=>t==='priority'?'fast':t)] : []);
-    assert.equal(entry.parameterDefinitions.some(p=>p.id==='fast'),false);
+      tiers.length ? ['default',...tiers] : []);
+    assert.equal(entry.parameterDefinitions.some(p=>p.id==='fast' || p.id==='speed'),false);
+    for (const tier of tiers) {
+      const variant = entry.variants.find(v=>v.parameterValues.some(p=>p.id==='reasoning' && p.value==='high')
+        && v.parameterValues.some(p=>p.id==='service_tier' && p.value===tier));
+      assert.ok(variant, `High reasoning with ${tier}`);
+    }
     assert.equal(entry.variants.length,2*(1+tiers.length));
     assert.equal(entry.variants.filter(v=>v.isDefaultNonMaxConfig).length,1);
   }
