@@ -24,6 +24,7 @@ async fn wait_for_event_capacity(
     let min_available = STREAM_BACKPRESSURE_HEADROOM
         .min(events.max_capacity() / 2)
         .max(1);
+    let burst_reserve = STREAM_BURST_RESERVE.min(min_available / 2);
     loop {
         // Register before inspecting capacity so a concurrent consumer recv()
         // cannot wake between the capacity check and awaiting notification.
@@ -36,7 +37,10 @@ async fn wait_for_event_capacity(
         }
         let available = events.capacity();
         if available >= min_available {
-            return Ok((available / EVENTS_PER_LINE_HEADROOM).clamp(1, MAX_STREAM_READ_LINES));
+            return Ok(
+                (available.saturating_sub(burst_reserve) / EVENTS_PER_LINE_HEADROOM)
+                    .clamp(1, MAX_STREAM_READ_LINES),
+            );
         }
 
         tokio::select! {
@@ -45,6 +49,18 @@ async fn wait_for_event_capacity(
             _ = events.closed() => return Err(Error::Cancelled),
             _ = notified => {}
         }
+    }
+}
+
+async fn send_stream_item(
+    sender: &mpsc::Sender<Result<String>>,
+    cancellation: &CancellationToken,
+    item: Result<String>,
+) -> bool {
+    tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => false,
+        sent = sender.send(item) => sent.is_ok(),
     }
 }
 
@@ -217,22 +233,26 @@ impl HostContext {
                 let chunk = match chunk {
                     Ok(chunk) => chunk,
                     Err(error) => {
-                        let _ = sender.send(Err(Error::from(error))).await;
+                        let _ =
+                            send_stream_item(&sender, &cancellation, Err(Error::from(error))).await;
                         return;
                     }
                 };
                 total += chunk.len() as u64;
                 if total > MAX_STREAM_BYTES {
-                    let _ = sender
-                        .send(Err(Error::Provider(
+                    let _ = send_stream_item(
+                        &sender,
+                        &cancellation,
+                        Err(Error::Provider(
                             "plugin network stream is larger than allowed".into(),
-                        )))
-                        .await;
+                        )),
+                    )
+                    .await;
                     return;
                 }
                 if let Some(recorder) = &recorder {
                     if let Err(error) = recorder.response_chunk(&chunk).await {
-                        let _ = sender.send(Err(error)).await;
+                        let _ = send_stream_item(&sender, &cancellation, Err(error)).await;
                         return;
                     }
                 }
@@ -244,24 +264,14 @@ impl HostContext {
                         line.pop();
                     }
                     let line = String::from_utf8_lossy(&line).into_owned();
-                    tokio::select! {
-                        biased;
-                        _ = cancellation.cancelled() => return,
-                        sent = sender.send(Ok(line)) => {
-                            if sent.is_err() {
-                                return;
-                            }
-                        }
+                    if !send_stream_item(&sender, &cancellation, Ok(line)).await {
+                        return;
                     }
                 }
             }
             if !buffered.is_empty() {
                 let line = String::from_utf8_lossy(&buffered).into_owned();
-                tokio::select! {
-                    biased;
-                    _ = cancellation.cancelled() => {}
-                    _ = sender.send(Ok(line)) => {}
-                }
+                let _ = send_stream_item(&sender, &cancellation, Ok(line)).await;
             }
         });
         let stream_id = uuid::Uuid::new_v4().to_string();

@@ -28,8 +28,9 @@ use crate::{network::NetworkClients, provider::CallRecorder, Error, Result};
 const INVOCATION_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const MAX_NETWORK_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_STREAM_BYTES: u64 = 256 * 1024 * 1024;
-const PLUGIN_EVENT_CHANNEL_CAPACITY: usize = 128;
-const STREAM_BACKPRESSURE_HEADROOM: usize = 32;
+const PLUGIN_EVENT_CHANNEL_CAPACITY: usize = 512;
+const STREAM_BACKPRESSURE_HEADROOM: usize = 128;
+const STREAM_BURST_RESERVE: usize = 64;
 const EVENTS_PER_LINE_HEADROOM: usize = 4;
 const MAX_STREAM_READ_LINES: usize = 256;
 
@@ -45,7 +46,7 @@ pub struct WorkerStream {
     events: mpsc::Receiver<serde_json::Value>,
     result: Option<oneshot::Receiver<Result<serde_json::Value>>>,
     space_available: Arc<Notify>,
-    dropped: CancellationToken,
+    cancellation: CancellationToken,
 }
 
 impl WorkerStream {
@@ -63,7 +64,7 @@ impl WorkerStream {
 
 impl Drop for WorkerStream {
     fn drop(&mut self) {
-        self.dropped.cancel();
+        self.cancellation.cancel();
     }
 }
 
@@ -207,11 +208,10 @@ impl PluginWorker {
             method,
             params: &params,
         })?;
-        let request_cancellation = CancellationToken::new();
+        let request_cancellation = cancellation.child_token();
         let (events_tx, events_rx) = mpsc::channel(PLUGIN_EVENT_CHANNEL_CAPACITY);
         let (result_tx, result_rx) = oneshot::channel();
         let space_available = Arc::new(Notify::new());
-        let receiver_dropped = CancellationToken::new();
         self.inner.host.invocations.lock().await.insert(
             id.clone(),
             Arc::new(InvocationState {
@@ -236,23 +236,19 @@ impl PluginWorker {
         }
         .await;
         if let Err(error) = send_result {
+            request_cancellation.cancel();
             self.cleanup(&id).await;
             return Err(error);
         }
 
         // 取消监视:通知 Worker,同时中止该请求挂起的宿主网络调用。
+        // request_cancellation 既是外部 cancellation 的子令牌(父取消时同步级联),
+        // 也在 WorkerStream Drop 时直接触发,子取消不会反向取消外部令牌。
         let inner = self.inner.clone();
         let request_id = id.clone();
-        let watcher_dropped = receiver_dropped.clone();
+        let watcher_cancellation = request_cancellation.clone();
         tokio::spawn(async move {
-            tokio::select! {
-                _ = cancellation.cancelled() => {},
-                _ = watcher_dropped.cancelled() => {},
-                _ = request_cancellation.cancelled() => {},
-            }
-            // A disconnected response may close the receiver before its cancellation is polled.
-            // Both paths release upstream work; completed results have already left pending.
-            request_cancellation.cancel();
+            watcher_cancellation.cancelled().await;
             let pending = inner.pending.lock().await.remove(&request_id);
             if let Some(stream) = pending {
                 let stdin = inner
@@ -272,7 +268,7 @@ impl PluginWorker {
             events: events_rx,
             result: Some(result_rx),
             space_available,
-            dropped: receiver_dropped,
+            cancellation: request_cancellation,
         })
     }
 
@@ -280,7 +276,12 @@ impl PluginWorker {
         if let Some(mut process) = self.inner.process.lock().await.take() {
             let _ = process.child.kill().await;
         }
-        fail_pending(&self.inner.pending, "plugin worker stopped").await;
+        fail_pending(
+            &self.inner.pending,
+            &self.inner.host,
+            "plugin worker stopped",
+        )
+        .await;
     }
 
     async fn cleanup(&self, id: &str) {
@@ -451,7 +452,12 @@ fn spawn_stdout_reader<R, W>(
                 }
             }
         }
-        fail_pending(&pending, &format!("plugin '{plugin_id}' worker exited")).await;
+        fail_pending(
+            &pending,
+            &host,
+            &format!("plugin '{plugin_id}' worker exited"),
+        )
+        .await;
     });
 }
 
@@ -491,9 +497,16 @@ async fn write_message<W: AsyncWrite + Unpin, P: Serialize + ?Sized>(
     write_bytes(stdin, &bytes).await
 }
 
-async fn fail_pending(pending: &Pending, message: &str) {
-    for (_, stream) in std::mem::take(&mut *pending.lock().await) {
+async fn fail_pending(pending: &Pending, host: &HostContext, message: &str) {
+    let streams = std::mem::take(&mut *pending.lock().await);
+    for stream in streams.values() {
         stream.cancellation.cancel();
+    }
+    for state in std::mem::take(&mut *host.invocations.lock().await).into_values() {
+        state.cancellation.cancel();
+    }
+    host.streams.lock().await.clear();
+    for stream in streams.into_values() {
         let _ = stream.result.send(Err(Error::Provider(message.into())));
     }
 }
@@ -556,11 +569,10 @@ mod tests {
             id: &str,
             cancellation: CancellationToken,
         ) -> (WorkerStream, CancellationToken) {
-            let request_cancellation = CancellationToken::new();
+            let request_cancellation = cancellation.child_token();
             let (events_tx, events_rx) = mpsc::channel(PLUGIN_EVENT_CHANNEL_CAPACITY);
             let (result_tx, result_rx) = oneshot::channel();
             let space_available = Arc::new(Notify::new());
-            let receiver_dropped = CancellationToken::new();
             self.host.invocations.lock().await.insert(
                 id.to_owned(),
                 Arc::new(InvocationState {
@@ -583,15 +595,9 @@ mod tests {
             let host = self.host.clone();
             let stdin = self.host_stdin.clone();
             let request_id = id.to_owned();
-            let watcher_dropped = receiver_dropped.clone();
             let watcher_cancel = request_cancellation.clone();
             tokio::spawn(async move {
-                tokio::select! {
-                    _ = cancellation.cancelled() => {},
-                    _ = watcher_dropped.cancelled() => {},
-                    _ = watcher_cancel.cancelled() => {},
-                }
-                watcher_cancel.cancel();
+                watcher_cancel.cancelled().await;
                 if let Some(stream) = pending.lock().await.remove(&request_id) {
                     let _ = write_message(&stdin, &HostMessage::cancel(&request_id)).await;
                     let _ = stream.result.send(Err(Error::Cancelled));
@@ -603,7 +609,7 @@ mod tests {
                     events: events_rx,
                     result: Some(result_rx),
                     space_available,
-                    dropped: receiver_dropped,
+                    cancellation: request_cancellation.clone(),
                 },
                 request_cancellation,
             )
@@ -718,10 +724,14 @@ mod tests {
 
         let (lines_a_tx, lines_a_rx) = mpsc::channel::<Result<String>>(256);
         let (lines_b_tx, lines_b_rx) = mpsc::channel::<Result<String>>(256);
-        for index in 0..200_usize {
-            lines_a_tx.send(Ok(format!("a-{index}"))).await.unwrap();
-        }
-        drop(lines_a_tx);
+        let total_a = PLUGIN_EVENT_CHANNEL_CAPACITY + 100;
+        let producer_a = tokio::spawn(async move {
+            for index in 0..total_a {
+                if lines_a_tx.send(Ok(format!("a-{index}"))).await.is_err() {
+                    break;
+                }
+            }
+        });
         for index in 0..20_usize {
             lines_b_tx.send(Ok(format!("b-{index}"))).await.unwrap();
         }
@@ -801,7 +811,7 @@ mod tests {
             (0..20).map(|i| format!("b-{i}")).collect::<Vec<_>>()
         );
 
-        // Now resume Consumer A and verify all 200 events arrive in exact order.
+        // Now resume Consumer A and verify all events arrive in exact order.
         let consumer_a = tokio::spawn(async move {
             let mut received = Vec::new();
             while let Some(item) = stream_a.recv().await {
@@ -861,14 +871,191 @@ mod tests {
             }))
             .await;
 
+        producer_a.await.unwrap();
         let received_a = tokio::time::timeout(Duration::from_secs(5), consumer_a)
             .await
             .expect("request A must complete after consumer resumes")
             .unwrap();
         assert_eq!(
             received_a,
-            (0..200).map(|i| format!("a-{i}")).collect::<Vec<_>>()
+            (0..total_a).map(|i| format!("a-{i}")).collect::<Vec<_>>()
         );
+    }
+
+    #[tokio::test]
+    async fn multi_event_single_line_burst_under_backpressure_does_not_falsely_overflow() {
+        let mut harness = DuplexWorker::start().await;
+        let (mut stream_a, cancel_a) = harness
+            .register_request("req-a", CancellationToken::new())
+            .await;
+
+        // Pre-fill Request A to the exact backpressure threshold (available == STREAM_BACKPRESSURE_HEADROOM).
+        let prefill = PLUGIN_EVENT_CHANNEL_CAPACITY - STREAM_BACKPRESSURE_HEADROOM;
+        for index in 0..prefill {
+            harness
+                .emit_worker_line(serde_json::json!({
+                    "type": "event",
+                    "id": "req-a",
+                    "event": { "type": "text-delta", "text": format!("pre-{index}") }
+                }))
+                .await;
+        }
+        harness.wait_for_buffered("req-a", prefill).await;
+        assert_eq!(
+            harness.pending.lock().await["req-a"].events.capacity(),
+            STREAM_BACKPRESSURE_HEADROOM
+        );
+
+        let (lines_tx, lines_rx) = mpsc::channel::<Result<String>>(256);
+        for index in 0..40_usize {
+            lines_tx.send(Ok(format!("line-{index}"))).await.unwrap();
+        }
+        drop(lines_tx);
+        harness
+            .host
+            .streams
+            .lock()
+            .await
+            .insert("stream-a".into(), Arc::new(Mutex::new(lines_rx)));
+
+        // At available == STREAM_BACKPRESSURE_HEADROOM, stream.read reserves STREAM_BURST_RESERVE
+        // slots so a single line emitting 40 parallel tool-call events cannot falsely overflow.
+        harness
+            .emit_worker_line(serde_json::json!({
+                "type": "host_call",
+                "id": "burst:1",
+                "requestId": "req-a",
+                "method": "network.stream.read",
+                "params": { "streamId": "stream-a" }
+            }))
+            .await;
+        let reply = harness.read_host_message().await;
+        assert_eq!(reply["type"], "host_result", "{reply}");
+        assert_eq!(reply["id"], "burst:1");
+        let lines = reply["result"]["lines"].as_array().unwrap();
+        let expected_batch =
+            (STREAM_BACKPRESSURE_HEADROOM - STREAM_BURST_RESERVE) / EVENTS_PER_LINE_HEADROOM;
+        assert_eq!(lines.len(), expected_batch);
+
+        // Emit 40 events from the first SSE line (e.g. 12 parallel tool calls) and 2 events
+        // per remaining line in the batch.
+        let mut expected_events: Vec<String> = (0..prefill).map(|i| format!("pre-{i}")).collect();
+        for (line_idx, entry) in lines.iter().enumerate() {
+            let line = entry.as_str().unwrap();
+            let count = if line_idx == 0 { 40 } else { 2 };
+            for part in 0..count {
+                let text = format!("{line}:ev-{part}");
+                harness
+                    .emit_worker_line(serde_json::json!({
+                        "type": "event",
+                        "id": "req-a",
+                        "event": { "type": "text-delta", "text": text }
+                    }))
+                    .await;
+                expected_events.push(text);
+            }
+        }
+        harness
+            .wait_for_buffered("req-a", expected_events.len())
+            .await;
+        assert!(
+            !cancel_a.is_cancelled(),
+            "parallel tool burst under backpressure must not overflow or cancel"
+        );
+        assert!(
+            harness.pending.lock().await["req-a"].events.capacity() < STREAM_BACKPRESSURE_HEADROOM
+        );
+
+        // The very next stream.read must pause on backpressure until the consumer drains.
+        harness
+            .emit_worker_line(serde_json::json!({
+                "type": "host_call",
+                "id": "burst:2",
+                "requestId": "req-a",
+                "method": "network.stream.read",
+                "params": { "streamId": "stream-a" }
+            }))
+            .await;
+        harness
+            .emit_worker_line(serde_json::json!({
+                "type": "host_call",
+                "id": "probe:1",
+                "requestId": "probe",
+                "method": "network.stream.close",
+                "params": { "streamId": "nonexistent" }
+            }))
+            .await;
+        let probe = harness.read_host_message().await;
+        assert_eq!(probe["id"], "probe:1");
+
+        // Resume consumer and verify every event including the 40-event single-line burst arrives intact.
+        let consumer = tokio::spawn(async move {
+            let mut received = Vec::new();
+            while let Some(item) = stream_a.recv().await {
+                match item {
+                    WorkerStreamItem::Event(event) => {
+                        received.push(event["text"].as_str().unwrap().to_owned());
+                    }
+                    WorkerStreamItem::Result(result) => {
+                        assert_eq!(result.unwrap()["status"], "completed");
+                        break;
+                    }
+                }
+            }
+            received
+        });
+
+        let mut pending_id = Some("burst:2".to_owned());
+        let mut seq = 2_usize;
+        loop {
+            let host_id = match pending_id.take() {
+                Some(id) => id,
+                None => {
+                    seq += 1;
+                    let id = format!("burst:{seq}");
+                    harness
+                        .emit_worker_line(serde_json::json!({
+                            "type": "host_call",
+                            "id": id,
+                            "requestId": "req-a",
+                            "method": "network.stream.read",
+                            "params": { "streamId": "stream-a" }
+                        }))
+                        .await;
+                    id
+                }
+            };
+            let reply = harness.read_host_message().await;
+            assert_eq!(reply["type"], "host_result", "{reply}");
+            assert_eq!(reply["id"], host_id);
+            for entry in reply["result"]["lines"].as_array().unwrap() {
+                let text = entry.as_str().unwrap().to_owned();
+                harness
+                    .emit_worker_line(serde_json::json!({
+                        "type": "event",
+                        "id": "req-a",
+                        "event": { "type": "text-delta", "text": text }
+                    }))
+                    .await;
+                expected_events.push(text);
+            }
+            if reply["result"]["done"] == true {
+                break;
+            }
+        }
+        harness
+            .emit_worker_line(serde_json::json!({
+                "type": "result",
+                "id": "req-a",
+                "result": { "status": "completed" }
+            }))
+            .await;
+
+        let received = tokio::time::timeout(Duration::from_secs(5), consumer)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(received, expected_events);
     }
 
     #[tokio::test]
@@ -961,9 +1148,14 @@ mod tests {
                 .await;
 
             let (lines_tx, lines_rx) = mpsc::channel::<Result<String>>(256);
-            for index in 0..200_usize {
-                lines_tx.send(Ok(format!("line-{index}"))).await.unwrap();
-            }
+            let total_lines = PLUGIN_EVENT_CHANNEL_CAPACITY + 100;
+            let producer = tokio::spawn(async move {
+                for index in 0..total_lines {
+                    if lines_tx.send(Ok(format!("line-{index}"))).await.is_err() {
+                        break;
+                    }
+                }
+            });
             harness
                 .host
                 .streams
@@ -979,6 +1171,10 @@ mod tests {
 
             if explicit_cancel {
                 cancellation.cancel();
+                assert!(
+                    cancel_a.is_cancelled(),
+                    "parent cancellation must synchronously cascade to child request token"
+                );
                 // Drain remaining buffered items and confirm Cancelled terminal result arrives.
                 let terminal = tokio::time::timeout(Duration::from_secs(5), async {
                     loop {
@@ -992,6 +1188,15 @@ mod tests {
                 assert!(matches!(terminal, Err(Error::Cancelled)));
             }
             drop(stream_a);
+            assert!(
+                cancel_a.is_cancelled(),
+                "dropping WorkerStream must synchronously cancel request token"
+            );
+            assert_eq!(
+                cancellation.is_cancelled(),
+                explicit_cancel,
+                "dropping WorkerStream must not cancel the caller's parent token"
+            );
 
             // Expect both a Cancel message and a host_error for the stalled stream.read (in either order).
             let mut saw_cancel = false;
@@ -1009,7 +1214,7 @@ mod tests {
             assert!(saw_cancel && saw_host_error);
             assert!(cancel_a.is_cancelled());
 
-            // Both streams and invocations maps must be completely cleaned up.
+            // Both streams and invocations maps must be completely cleaned up, releasing the producer.
             tokio::time::timeout(Duration::from_secs(5), async {
                 loop {
                     let streams_empty = harness.host.streams.lock().await.is_empty();
@@ -1022,6 +1227,10 @@ mod tests {
             })
             .await
             .expect("host streams and invocations must clean up after slow consumer drop/cancel");
+            tokio::time::timeout(Duration::from_secs(5), producer)
+                .await
+                .expect("upstream producer must exit once stream receiver is released")
+                .unwrap();
             // A subsequent request on the same worker must remain unaffected.
             let (mut stream_b, _) = harness
                 .register_request("req-b", CancellationToken::new())
@@ -1052,7 +1261,45 @@ mod tests {
             assert!(
                 matches!(result_b, WorkerStreamItem::Result(Ok(ref v)) if v["status"] == "completed")
             );
-            drop(lines_tx);
         }
+    }
+
+    #[tokio::test]
+    async fn worker_exit_clears_streams_and_invocations_and_fails_pending_requests() {
+        let harness = DuplexWorker::start().await;
+        let (mut stream_a, cancel_a) = harness
+            .register_request("req-a", CancellationToken::new())
+            .await;
+        let (lines_tx, lines_rx) = mpsc::channel::<Result<String>>(16);
+        harness
+            .host
+            .streams
+            .lock()
+            .await
+            .insert("stream-a".into(), Arc::new(Mutex::new(lines_rx)));
+
+        // Close worker stdout to simulate an abrupt worker crash/exit.
+        let DuplexWorker {
+            host,
+            worker_stdout,
+            ..
+        } = harness;
+        drop(worker_stdout);
+
+        let item = tokio::time::timeout(Duration::from_secs(5), stream_a.recv())
+            .await
+            .expect("pending stream must fail promptly on worker exit")
+            .expect("pending stream must yield a terminal Result");
+        assert!(matches!(
+            item,
+            WorkerStreamItem::Result(Err(Error::Provider(ref msg))) if msg.contains("worker exited")
+        ));
+        assert!(cancel_a.is_cancelled());
+        assert!(host.streams.lock().await.is_empty());
+        assert!(host.invocations.lock().await.is_empty());
+        assert!(
+            lines_tx.is_closed(),
+            "cleared host stream must drop its receiver so upstream pumps exit"
+        );
     }
 }
