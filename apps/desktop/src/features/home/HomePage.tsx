@@ -72,6 +72,7 @@ export function HomePage() {
   const {
     overview: filteredOverview,
     currentEpochLoaded: filteredCurrentLoaded,
+    currentEpochSettled: filteredCurrentSettled,
     busy: rangeBusy,
   } = useOverview(selectedRange, appliedModels, refreshVersion);
   const filteredProvesSuccess = filteredCurrentLoaded && filteredOverview.metrics.successful_calls > 0;
@@ -82,12 +83,13 @@ export function HomePage() {
   }, [filteredProvesSuccess, confirmedSuccessEpoch, overviewEpoch]);
 
   // Only query the full unfiltered history when onboarding is active and the current
-  // overview epoch has not already proven a persisted successful call.
+  // overview epoch has settled without proving a persisted successful call.
   const knownSuccessfulCall = filteredProvesSuccess || confirmedSuccessEpoch === overviewEpoch;
-  const needsUnfilteredOverview = !onboardingDismissed && filteredCurrentLoaded && !knownSuccessfulCall;
+  const needsUnfilteredOverview = !onboardingDismissed && filteredCurrentSettled && !knownSuccessfulCall;
   const {
     overview: unfilteredOverview,
     currentEpochLoaded: unfilteredCurrentLoaded,
+    currentEpochSettled: unfilteredCurrentSettled,
     busy: unfilteredBusy,
   } = useOverview(null, undefined, refreshVersion, needsUnfilteredOverview);
   const dailyTokenUsage = filteredOverview.token_usage_series.map((bucket) => ({
@@ -164,8 +166,13 @@ export function HomePage() {
   }, [currentEpochHasSuccessfulCalls, resolvedHasSuccessfulCalls]);
   const effectiveHasSuccessfulCalls = currentEpochHasSuccessfulCalls ?? resolvedHasSuccessfulCalls;
   const hasSuccessfulCalls = effectiveHasSuccessfulCalls === true;
-  const onboardingReady = onboardingDismissed || effectiveHasSuccessfulCalls !== null;
-  const showOnboarding = !onboardingDismissed && onboardingReady && (!hasModels || !takeoverActive || !hasSuccessfulCalls);
+  const setupIncomplete = !hasModels || !takeoverActive;
+  const overviewSettled = filteredCurrentSettled && (!needsUnfilteredOverview || unfilteredCurrentSettled);
+  const onboardingReady = onboardingDismissed
+    || effectiveHasSuccessfulCalls !== null
+    || (setupIncomplete && filteredCurrentSettled)
+    || overviewSettled;
+  const showOnboarding = !onboardingDismissed && onboardingReady && (setupIncomplete || !hasSuccessfulCalls);
 
   const sections: VirtualPageSection[] = [
     ...(showOnboarding ? [{

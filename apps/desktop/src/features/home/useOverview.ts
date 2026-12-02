@@ -34,6 +34,7 @@ export function useOverview(range: {
   } = invalidation.useSnapshot();
   const epoch = `${refreshVersion}:${revision}`;
   const [state, setState] = useState<{ overview: Overview; epoch: string } | null>(null);
+  const [settledEpoch, setSettledEpoch] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const startMs = range?.startMs,
     endMs = range?.endMs;
@@ -54,7 +55,10 @@ export function useOverview(range: {
     }).catch(cause => {
       if (active) message(cause instanceof Error ? cause.message : String(cause));
     }).finally(() => {
-      if (active) setBusy(false);
+      if (active) {
+        setSettledEpoch(epoch);
+        setBusy(false);
+      }
     });
     return () => {
       active = false;
@@ -64,6 +68,7 @@ export function useOverview(range: {
     overview: state?.overview ?? empty,
     loaded: state !== null,
     currentEpochLoaded: state?.epoch === epoch,
+    currentEpochSettled: settledEpoch === epoch,
     busy
   };
 }

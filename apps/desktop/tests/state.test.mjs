@@ -176,7 +176,7 @@ test("settings refresh recovers model choices without querying takeover", async 
   }
 });
 
-test("callsStore ignores stale out-of-order refresh responses", async () => {
+test("callsStore coalesces concurrent refreshes in single-flight without discarding intermediate results", async () => {
   const originals = Object.fromEntries(["fetch", "window", "t"].map(key => [key, globalThis[key]]));
   const timers = new Set();
   globalThis.window = {
@@ -186,10 +186,20 @@ test("callsStore ignores stale out-of-order refresh responses", async () => {
   };
   globalThis.t = text => text;
   const queue = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let startedFetches = 0;
   globalThis.fetch = async () => {
     const entry = queue.shift();
     assert(entry, "unexpected extra fetch call");
-    return entry.promise;
+    startedFetches += 1;
+    inFlight += 1;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    try {
+      return await entry.promise;
+    } finally {
+      inFlight -= 1;
+    }
   };
   const enqueue = () => {
     const deferred = Promise.withResolvers();
@@ -200,44 +210,60 @@ test("callsStore ignores stale out-of-order refresh responses", async () => {
   try {
     const { callsStore } = await server.ssrLoadModule("/src/features/calls/state.ts");
 
-    // 1. Stale success arriving after fresh success must be ignored.
-    const staleSuccess = enqueue();
-    const freshSuccess = enqueue();
-    const req1 = callsStore.refreshCalls();
-    const req2 = callsStore.refreshCalls();
-    freshSuccess.resolve(Response.json([{ call_id: "newer", status: "completed" }]));
-    await req2;
-    assert.deepEqual(callsStore.getSnapshot().calls.map(call => call.call_id), ["newer"]);
-    assert.equal(callsStore.getSnapshot().error, null);
-    staleSuccess.resolve(Response.json([{ call_id: "stale", status: "running" }]));
-    await req1;
-    assert.deepEqual(callsStore.getSnapshot().calls.map(call => call.call_id), ["newer"]);
-    assert.equal(callsStore.getSnapshot().error, null);
+    // High-frequency triggers while request #1 is slow must stay single-flight,
+    // apply #1's result immediately instead of discarding it, and run one follow-up fetch.
+    const batch1 = enqueue();
+    const batch2 = enqueue();
+    const batch3 = enqueue();
+    const p1 = callsStore.refreshCalls();
+    const p2 = callsStore.refreshCalls();
+    const p3 = callsStore.refreshCalls();
+    const p4 = callsStore.refreshCalls();
+    assert.equal(p2, p1);
+    assert.equal(p3, p1);
+    assert.equal(p4, p1);
+    assert.equal(startedFetches, 1);
+    assert.equal(maxInFlight, 1);
 
-    // 2. Stale error arriving after fresh success must not clobber calls or set error.
-    const staleError = enqueue();
-    const freshAfterError = enqueue();
-    const req3 = callsStore.refreshCalls();
-    const req4 = callsStore.refreshCalls();
-    freshAfterError.resolve(Response.json([{ call_id: "latest-ok", status: "completed" }]));
-    await req4;
-    staleError.resolve(Response.json({ message: "Stale failure" }, { status: 503 }));
-    await req3;
-    assert.deepEqual(callsStore.getSnapshot().calls.map(call => call.call_id), ["latest-ok"]);
+    batch1.resolve(Response.json([{ call_id: "batch-1", status: "running" }]));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.deepEqual(callsStore.getSnapshot().calls.map(call => call.call_id), ["batch-1"]);
     assert.equal(callsStore.getSnapshot().error, null);
+    assert.equal(startedFetches, 2);
+    assert.equal(maxInFlight, 1);
 
-    // 3. Stale success arriving after fresh error must not overwrite the newer error or calls.
-    const staleSuccessAfterError = enqueue();
-    const freshError = enqueue();
-    const req5 = callsStore.refreshCalls();
-    const req6 = callsStore.refreshCalls();
-    freshError.resolve(Response.json({ message: "Fresh failure" }, { status: 503 }));
-    await req6;
-    assert.equal(callsStore.getSnapshot().error, "Fresh failure");
-    staleSuccessAfterError.resolve(Response.json([{ call_id: "stale-after-error", status: "running" }]));
-    await req5;
-    assert.equal(callsStore.getSnapshot().error, "Fresh failure");
-    assert.deepEqual(callsStore.getSnapshot().calls.map(call => call.call_id), ["latest-ok"]);
+    // Another trigger arriving while #2 is in flight queues #3 without overlapping.
+    const p5 = callsStore.refreshCalls();
+    assert.equal(p5, p1);
+    assert.equal(startedFetches, 2);
+
+    batch2.resolve(Response.json([{ call_id: "batch-2", status: "completed" }]));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.deepEqual(callsStore.getSnapshot().calls.map(call => call.call_id), ["batch-2"]);
+    assert.equal(startedFetches, 3);
+    assert.equal(maxInFlight, 1);
+
+    batch3.resolve(Response.json([{ call_id: "batch-3", status: "completed" }]));
+    await p1;
+    assert.deepEqual(callsStore.getSnapshot().calls.map(call => call.call_id), ["batch-3"]);
+    assert.equal(callsStore.getSnapshot().error, null);
+    assert.equal(startedFetches, 3);
+    assert.equal(maxInFlight, 1);
+
+    // Queued follow-up recovers cleanly from an error without losing sequential ordering.
+    const failedFirst = enqueue();
+    const recoveredSecond = enqueue();
+    const recovery = callsStore.refreshCalls();
+    callsStore.refreshCalls();
+    failedFirst.resolve(Response.json({ message: "Temporary failure" }, { status: 503 }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(callsStore.getSnapshot().error, "Temporary failure");
+    assert.deepEqual(callsStore.getSnapshot().calls.map(call => call.call_id), ["batch-3"]);
+    recoveredSecond.resolve(Response.json([{ call_id: "recovered", status: "completed" }]));
+    await recovery;
+    assert.equal(callsStore.getSnapshot().error, null);
+    assert.deepEqual(callsStore.getSnapshot().calls.map(call => call.call_id), ["recovered"]);
+    assert.equal(maxInFlight, 1);
   } finally {
     timers.forEach(clearTimeout);
     Object.assign(globalThis, originals);

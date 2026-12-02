@@ -391,6 +391,8 @@ test("calls page refreshes via SSE without 2-second idle polling", async ({ page
     await page.goto(`${app.origin}/__byok-api__/#/calls`);
     await expect(page.getByText("暂无调用记录", { exact: true })).toBeVisible();
     await expect.poll(() => sseRequests).toBeGreaterThanOrEqual(1);
+    // Allow the initial post-open handshake refresh to settle before measuring idle behavior.
+    await page.waitForTimeout(250);
     const baselineRequests = listRequests;
 
     // Wait longer than the legacy 2-second polling interval while idle; SSE must not poll.
@@ -617,5 +619,201 @@ test("home onboarding card stays visible without unmounting during refresh and t
   await page.getByRole("button", { name: "刷新", exact: true }).click();
   await expect(page.getByRole("radio", { name: "30 天", exact: true })).toBeEnabled();
   await expect(page.locator("[data-mounted-before-refresh='1']")).toBeVisible();
+  await expect(page.getByText("建议验证", { exact: true })).toBeVisible();
+});
+
+test("calls page initial SSE open catches a call completed before subscription established", async ({ page, app }) => {
+  const upstream = createServer((request, response) => {
+    request.resume();
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end([
+      { type: "response.output_text.delta", delta: "ok" },
+      { type: "response.completed", response: { status: "completed", output: [] } },
+    ].map(event => `data: ${JSON.stringify(event)}\n\n`).join(""));
+  });
+  await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
+
+  const sseIntercepted = Promise.withResolvers();
+  const releaseSse = Promise.withResolvers();
+  try {
+    const updated = await app.api.put(`/__byok-api__/api/models/${app.model.model_hash}`, {
+      data: { ...app.model, base_url: `http://127.0.0.1:${upstream.address().port}/v1` },
+    });
+    expect(updated.ok(), await updated.text()).toBeTruthy();
+    const updatedModel = await updated.json();
+
+    await page.route("**/__byok-api__/api/llm-calls/events", async route => {
+      sseIntercepted.resolve();
+      await releaseSse.promise;
+      await route.continue();
+    });
+
+    await page.goto(`${app.origin}/__byok-api__/#/calls`);
+    await expect(page.getByText("暂无调用记录", { exact: true })).toBeVisible();
+    await sseIntercepted.promise;
+
+    // Complete a call strictly BEFORE the server creates the SSE broadcast subscription.
+    const completed = await app.api.post(`/__byok-api__/api/models/${updatedModel.model_hash}/test/before-sse-open`);
+    expect(completed.ok(), await completed.text()).toBeTruthy();
+
+    // Once the initial EventSource handshake opens, CallsPage must refresh and display the completed call.
+    releaseSse.resolve();
+    await expect(page.getByText("成功", { exact: true })).toBeVisible({ timeout: 3_000 });
+  } finally {
+    releaseSse.resolve();
+    upstream.closeAllConnections();
+    await new Promise((resolve, reject) => upstream.close(error => error ? reject(error) : resolve()));
+  }
+});
+
+test("calls page updates continuously under sustained SSE bursts with slow list responses", async ({ page, app }) => {
+  const upstream = createServer((request, response) => {
+    request.resume();
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end([
+      { type: "response.output_text.delta", delta: "ok" },
+      { type: "response.completed", response: { status: "completed", output: [] } },
+    ].map(event => `data: ${JSON.stringify(event)}\n\n`).join(""));
+  });
+  await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
+
+  try {
+    const updated = await app.api.put(`/__byok-api__/api/models/${app.model.model_hash}`, {
+      data: { ...app.model, base_url: `http://127.0.0.1:${upstream.address().port}/v1` },
+    });
+    expect(updated.ok(), await updated.text()).toBeTruthy();
+    const updatedModel = await updated.json();
+
+    let slowList = false;
+    let inFlight = 0;
+    let maxInFlight = 0;
+    await page.route(/\/__byok-api__\/api\/llm-calls\?limit=200$/, async route => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      try {
+        if (slowList) await new Promise(resolve => setTimeout(resolve, 600));
+        const response = await route.fetch();
+        await route.fulfill({ response });
+      } finally {
+        inFlight -= 1;
+      }
+    });
+
+    await page.goto(`${app.origin}/__byok-api__/#/calls`);
+    await expect(page.getByText("暂无调用记录", { exact: true })).toBeVisible();
+    await page.waitForTimeout(250);
+
+    // Emit calls every 230ms while each /api/llm-calls fetch takes 600ms.
+    slowList = true;
+    let renderedMidBurst = false;
+    for (let index = 1; index <= 8; index += 1) {
+      const response = await app.api.post(`/__byok-api__/api/models/${updatedModel.model_hash}/test/burst-${index}`);
+      expect(response.ok(), await response.text()).toBeTruthy();
+      if (index < 8 && await page.getByText("成功", { exact: true }).first().isVisible()) {
+        renderedMidBurst = true;
+      }
+      await page.waitForTimeout(230);
+    }
+
+    expect(renderedMidBurst).toBe(true);
+    expect(maxInFlight).toBe(1);
+    await expect(page.getByRole("row")).toHaveCount(9, { timeout: 5_000 });
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    upstream.closeAllConnections();
+    await new Promise((resolve, reject) => upstream.close(error => error ? reject(error) : resolve()));
+  }
+});
+
+test("calls page reconciles external DB changes without SSE events while visible and stops when inactive", async ({ page, app }) => {
+  await page.clock.install();
+  let externalCallVisible = false;
+  let listRequests = 0;
+  const externalCall = {
+    source: "external_api",
+    call_id: "external-instance-call-1",
+    run_id: "run-ext-1",
+    conversation_id: "conv-ext-1",
+    model_hash: app.model.model_hash,
+    provider_type: "openai",
+    provider_url: "http://127.0.0.1:1/v1/responses",
+    request_type: "responses",
+    request_url: "/v1/responses",
+    model_id: "gpt-test",
+    display_name: "Cross-instance model",
+    reasoning_effort: null,
+    fast: false,
+    status: "completed",
+    finish_reason: "stop",
+    created_at_ms: Date.now(),
+    ttfb_ms: 80,
+    ttft_ms: 100,
+    ttfr_ms: 90,
+    duration_ms: 200,
+    input_tokens: 10,
+    output_tokens: 5,
+    total_tokens: 15,
+    cache_read_tokens: 0,
+    cache_write_tokens: 0,
+    reasoning_tokens: 0,
+    message_count: 1,
+    tool_count: 0,
+    http_status: 200,
+    error_kind: null,
+    error_message: null,
+    detailed: false,
+  };
+
+  await page.route(/\/__byok-api__\/api\/llm-calls\?limit=200$/, async route => {
+    listRequests += 1;
+    await route.fulfill({ status: 200, json: externalCallVisible ? [externalCall] : [] });
+  });
+
+  await page.goto(`${app.origin}/__byok-api__/#/calls`);
+  await expect(page.getByText("暂无调用记录", { exact: true })).toBeVisible();
+  await page.clock.fastForward(500);
+
+  // Another server instance writes a call to shared SQLite without emitting on this SSE stream.
+  externalCallVisible = true;
+  await page.clock.fastForward(10_500);
+  await expect(page.getByText("Cross-instance model", { exact: true })).toBeVisible();
+
+  // Switching away via KeepAlive must stop reconciliation completely.
+  await page.getByRole("link", { name: "模型", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "模型", exact: true })).toBeVisible();
+  const requestsAfterLeave = listRequests;
+  await page.clock.fastForward(25_000);
+  expect(listRequests).toBe(requestsAfterLeave);
+});
+
+test("home page still shows quick start when first filtered overview fails", async ({ page, app }) => {
+  let takeoverEnabled = false;
+  let unfilteredRequests = 0;
+
+  await page.route("**/api/harness/cursor/status", route => route.fulfill({
+    json: { ca: "ready", integration: takeoverEnabled ? "enabled" : "disabled", settings_applied: takeoverEnabled },
+  }));
+  await page.route(/\/__byok-api__\/api\/overview(\?.*)?$/, async route => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has("start_ms") && !url.searchParams.has("bucket_ms")) {
+      await route.fulfill({ status: 503, json: { message: "Filtered overview unavailable" } });
+      return;
+    }
+    if (!url.search) unfilteredRequests += 1;
+    const response = await route.fetch();
+    await route.fulfill({ response });
+  });
+
+  // Case 1: setup incomplete (takeover off) + first filtered overview fails -> quick start must render.
+  await page.goto(`${app.origin}/__byok-api__/#/`);
+  await expect(page.getByText("快速开始", { exact: true })).toBeVisible();
+  await expect(page.getByText("建议验证", { exact: true })).toBeVisible();
+
+  // Case 2: models + takeover ready, first filtered overview fails -> falls back to unfiltered overview and renders quick start.
+  takeoverEnabled = true;
+  unfilteredRequests = 0;
+  await page.reload();
+  await expect.poll(() => unfilteredRequests).toBeGreaterThanOrEqual(1);
+  await expect(page.getByText("快速开始", { exact: true })).toBeVisible();
   await expect(page.getByText("建议验证", { exact: true })).toBeVisible();
 });

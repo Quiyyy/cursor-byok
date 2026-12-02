@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useKeepAliveContext } from "keepalive-for-react";
 import { api } from "../../shared/api";
 import { CallTable } from "./CallTable";
@@ -15,6 +15,7 @@ import controls from "../../shared/ui/Controls.module.scss";
 import { CallDetailDialog } from "./CallDetailDialog";
 
 const SSE_REFRESH_DEBOUNCE_MS = 200;
+const RECONCILE_INTERVAL_MS = 10_000;
 const FALLBACK_IDLE_POLL_MS = 15_000;
 const FALLBACK_RUNNING_POLL_MS = 3_000;
 
@@ -22,6 +23,9 @@ export function CallsPage() {
   const keepAlive = useKeepAliveContext();
   const isPageActive = keepAlive._cacheKey ? keepAlive.active : true;
   const { calls, loaded, error } = useCallsStore();
+  const refreshTriggerRef = useRef<() => void>(() => {
+    void callsStore.refreshCalls();
+  });
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [showFilters, setShowFilters] = useState(false);
@@ -37,6 +41,7 @@ export function CallsPage() {
     let disposed = false;
     let eventSource: EventSource | null = null;
     let debounceTimer: number | null = null;
+    let reconcileTimer: number | null = null;
     let fallbackTimer: number | null = null;
     let fallbackPollInFlight = false;
     let sseDisconnected = false;
@@ -45,6 +50,13 @@ export function CallsPage() {
       if (debounceTimer !== null) {
         window.clearTimeout(debounceTimer);
         debounceTimer = null;
+      }
+    };
+
+    const clearReconcileTimer = () => {
+      if (reconcileTimer !== null) {
+        window.clearTimeout(reconcileTimer);
+        reconcileTimer = null;
       }
     };
 
@@ -62,10 +74,21 @@ export function CallsPage() {
       }
     };
 
+    const scheduleReconcilePoll = () => {
+      if (disposed || sseDisconnected || document.visibilityState !== "visible" || reconcileTimer !== null) return;
+      reconcileTimer = window.setTimeout(() => {
+        reconcileTimer = null;
+        if (disposed || sseDisconnected || document.visibilityState !== "visible") return;
+        refreshCalls();
+      }, RECONCILE_INTERVAL_MS);
+    };
+
     const refreshCalls = () => {
-      if (!disposed && document.visibilityState === "visible") {
-        void callsStore.refreshCalls();
-      }
+      if (disposed || document.visibilityState !== "visible") return;
+      clearReconcileTimer();
+      void callsStore.refreshCalls().finally(() => {
+        scheduleReconcilePoll();
+      });
     };
 
     const scheduleDebouncedRefresh = () => {
@@ -96,6 +119,7 @@ export function CallsPage() {
       if (disposed || document.visibilityState !== "visible") return;
       if (typeof EventSource !== "function") {
         sseDisconnected = true;
+        clearReconcileTimer();
         scheduleFallbackPoll();
         return;
       }
@@ -105,10 +129,11 @@ export function CallsPage() {
       eventSource = next;
       next.addEventListener("open", () => {
         if (disposed || eventSource !== next) return;
-        const wasDisconnected = sseDisconnected;
         sseDisconnected = false;
         clearFallbackTimer();
-        if (wasDisconnected) refreshCalls();
+        // Refresh after every open (including initial handshake) so mutations
+        // committed before the server subscribed to broadcasts are never missed.
+        refreshCalls();
       });
       next.addEventListener("calls", () => {
         if (disposed || eventSource !== next) return;
@@ -117,6 +142,7 @@ export function CallsPage() {
       next.addEventListener("error", () => {
         if (disposed || eventSource !== next) return;
         sseDisconnected = true;
+        clearReconcileTimer();
         if (next.readyState === EventSource.CLOSED) {
           closeEventSource();
         }
@@ -130,6 +156,7 @@ export function CallsPage() {
         refreshCalls();
       } else {
         clearDebounceTimer();
+        clearReconcileTimer();
         clearFallbackTimer();
         closeEventSource();
       }
@@ -142,6 +169,7 @@ export function CallsPage() {
       }
     };
 
+    refreshTriggerRef.current = refreshCalls;
     if (document.visibilityState === "visible") {
       connectEvents();
       refreshCalls();
@@ -150,7 +178,11 @@ export function CallsPage() {
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
       disposed = true;
+      refreshTriggerRef.current = () => {
+        void callsStore.refreshCalls();
+      };
       clearDebounceTimer();
+      clearReconcileTimer();
       clearFallbackTimer();
       closeEventSource();
       window.removeEventListener("focus", handleFocus);
@@ -173,7 +205,7 @@ export function CallsPage() {
     <PageActions>
       <TextTabs ariaLabel={t("调用筛选")} options={[{ value: "all", label: t("全部") }, { value: "failed", label: t("失败") }]} value={status} onChange={setStatus} />
       <button className={controls.iconButton} type="button" aria-label={t("筛选")} aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}><Icon icon={searchIcon} /></button>
-      <button className={controls.iconButton} type="button" aria-label={t("刷新")} onClick={() => void callsStore.refreshCalls()}><Icon icon={refreshLineIcon} /></button>
+      <button className={controls.iconButton} type="button" aria-label={t("刷新")} onClick={() => refreshTriggerRef.current()}><Icon icon={refreshLineIcon} /></button>
     </PageActions>
     {showFilters && <PageActions position="filters"><div className={styles.filters}>
       <TextInput value={query} onChange={(event) => setQuery(event.target.value)} aria-label={t("搜索模型、错误或调用 ID")} placeholder={t("搜索模型、错误或调用 ID")} />
