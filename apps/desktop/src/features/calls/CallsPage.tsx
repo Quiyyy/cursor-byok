@@ -15,6 +15,7 @@ import controls from "../../shared/ui/Controls.module.scss";
 import { CallDetailDialog } from "./CallDetailDialog";
 
 const SSE_REFRESH_DEBOUNCE_MS = 200;
+const AUTO_REFRESH_MIN_INTERVAL_MS = 2_000;
 const RECONCILE_INTERVAL_MS = 10_000;
 const FALLBACK_IDLE_POLL_MS = 15_000;
 const FALLBACK_RUNNING_POLL_MS = 3_000;
@@ -40,16 +41,19 @@ export function CallsPage() {
 
     let disposed = false;
     let eventSource: EventSource | null = null;
-    let debounceTimer: number | null = null;
+    let autoRefreshTimer: number | null = null;
     let reconcileTimer: number | null = null;
     let fallbackTimer: number | null = null;
-    let fallbackPollInFlight = false;
     let sseDisconnected = false;
+    let refreshInFlight = false;
+    let pendingImmediateRefresh = false;
+    let pendingAutoRefresh = false;
+    let lastAutoRefreshAt = 0;
 
-    const clearDebounceTimer = () => {
-      if (debounceTimer !== null) {
-        window.clearTimeout(debounceTimer);
-        debounceTimer = null;
+    const clearAutoRefreshTimer = () => {
+      if (autoRefreshTimer !== null) {
+        window.clearTimeout(autoRefreshTimer);
+        autoRefreshTimer = null;
       }
     };
 
@@ -67,6 +71,14 @@ export function CallsPage() {
       }
     };
 
+    const clearPendingRefreshes = () => {
+      clearAutoRefreshTimer();
+      clearReconcileTimer();
+      clearFallbackTimer();
+      pendingImmediateRefresh = false;
+      pendingAutoRefresh = false;
+    };
+
     const closeEventSource = () => {
       if (eventSource) {
         eventSource.close();
@@ -75,44 +87,85 @@ export function CallsPage() {
     };
 
     const scheduleReconcilePoll = () => {
-      if (disposed || sseDisconnected || document.visibilityState !== "visible" || reconcileTimer !== null) return;
+      if (disposed || sseDisconnected || document.visibilityState !== "visible" || refreshInFlight || reconcileTimer !== null) return;
       reconcileTimer = window.setTimeout(() => {
         reconcileTimer = null;
         if (disposed || sseDisconnected || document.visibilityState !== "visible") return;
-        refreshCalls();
+        requestImmediateRefresh();
       }, RECONCILE_INTERVAL_MS);
     };
 
-    const refreshCalls = () => {
-      if (disposed || document.visibilityState !== "visible") return;
-      clearReconcileTimer();
-      void callsStore.refreshCalls().finally(() => {
-        scheduleReconcilePoll();
-      });
-    };
-
-    const scheduleDebouncedRefresh = () => {
-      if (disposed || document.visibilityState !== "visible" || debounceTimer !== null) return;
-      debounceTimer = window.setTimeout(() => {
-        debounceTimer = null;
-        refreshCalls();
-      }, SSE_REFRESH_DEBOUNCE_MS);
-    };
-
     const scheduleFallbackPoll = () => {
-      if (disposed || !sseDisconnected || document.visibilityState !== "visible" || fallbackTimer !== null || fallbackPollInFlight) return;
+      if (disposed || !sseDisconnected || document.visibilityState !== "visible" || refreshInFlight || fallbackTimer !== null) return;
       const delay = callsStore.getSnapshot().calls.some((call) => call.status === "running")
         ? FALLBACK_RUNNING_POLL_MS
         : FALLBACK_IDLE_POLL_MS;
       fallbackTimer = window.setTimeout(() => {
         fallbackTimer = null;
         if (disposed || !sseDisconnected || document.visibilityState !== "visible") return;
-        fallbackPollInFlight = true;
-        void callsStore.refreshCalls().finally(() => {
-          fallbackPollInFlight = false;
-          scheduleFallbackPoll();
-        });
+        requestImmediateRefresh();
       }, delay);
+    };
+
+    const scheduleAutoRefresh = () => {
+      if (disposed || document.visibilityState !== "visible") return;
+      if (refreshInFlight) {
+        pendingAutoRefresh = true;
+        return;
+      }
+      if (autoRefreshTimer !== null) return;
+      const elapsed = lastAutoRefreshAt > 0 ? Date.now() - lastAutoRefreshAt : AUTO_REFRESH_MIN_INTERVAL_MS;
+      const delay = Math.max(SSE_REFRESH_DEBOUNCE_MS, AUTO_REFRESH_MIN_INTERVAL_MS - elapsed);
+      autoRefreshTimer = window.setTimeout(() => {
+        autoRefreshTimer = null;
+        if (disposed || document.visibilityState !== "visible") return;
+        startRefresh(true);
+      }, delay);
+    };
+
+    const requestImmediateRefresh = () => {
+      if (disposed || document.visibilityState !== "visible") return;
+      clearAutoRefreshTimer();
+      pendingAutoRefresh = false;
+      if (refreshInFlight) {
+        pendingImmediateRefresh = true;
+        return;
+      }
+      startRefresh(false);
+    };
+
+    const startRefresh = (isAutoRefresh: boolean) => {
+      if (disposed || document.visibilityState !== "visible" || refreshInFlight) return;
+      clearAutoRefreshTimer();
+      clearReconcileTimer();
+      clearFallbackTimer();
+      refreshInFlight = true;
+      void callsStore.refreshCalls().finally(() => {
+        refreshInFlight = false;
+        if (isAutoRefresh || callsStore.getSnapshot().error !== null) {
+          lastAutoRefreshAt = Date.now();
+        }
+        if (disposed || document.visibilityState !== "visible") {
+          pendingImmediateRefresh = false;
+          pendingAutoRefresh = false;
+          return;
+        }
+        if (pendingImmediateRefresh) {
+          pendingImmediateRefresh = false;
+          pendingAutoRefresh = false;
+          startRefresh(false);
+          return;
+        }
+        if (pendingAutoRefresh) {
+          pendingAutoRefresh = false;
+          scheduleAutoRefresh();
+        }
+        if (sseDisconnected) {
+          scheduleFallbackPoll();
+        } else {
+          scheduleReconcilePoll();
+        }
+      });
     };
 
     const connectEvents = () => {
@@ -133,11 +186,11 @@ export function CallsPage() {
         clearFallbackTimer();
         // Refresh after every open (including initial handshake) so mutations
         // committed before the server subscribed to broadcasts are never missed.
-        refreshCalls();
+        requestImmediateRefresh();
       });
       next.addEventListener("calls", () => {
         if (disposed || eventSource !== next) return;
-        scheduleDebouncedRefresh();
+        scheduleAutoRefresh();
       });
       next.addEventListener("error", () => {
         if (disposed || eventSource !== next) return;
@@ -153,11 +206,9 @@ export function CallsPage() {
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
         connectEvents();
-        refreshCalls();
+        requestImmediateRefresh();
       } else {
-        clearDebounceTimer();
-        clearReconcileTimer();
-        clearFallbackTimer();
+        clearPendingRefreshes();
         closeEventSource();
       }
     };
@@ -165,14 +216,14 @@ export function CallsPage() {
     const handleFocus = () => {
       if (document.visibilityState === "visible") {
         connectEvents();
-        refreshCalls();
+        requestImmediateRefresh();
       }
     };
 
-    refreshTriggerRef.current = refreshCalls;
+    refreshTriggerRef.current = requestImmediateRefresh;
     if (document.visibilityState === "visible") {
       connectEvents();
-      refreshCalls();
+      requestImmediateRefresh();
     }
     window.addEventListener("focus", handleFocus);
     document.addEventListener("visibilitychange", handleVisibilityChange);
@@ -181,9 +232,7 @@ export function CallsPage() {
       refreshTriggerRef.current = () => {
         void callsStore.refreshCalls();
       };
-      clearDebounceTimer();
-      clearReconcileTimer();
-      clearFallbackTimer();
+      clearPendingRefreshes();
       closeEventSource();
       window.removeEventListener("focus", handleFocus);
       document.removeEventListener("visibilitychange", handleVisibilityChange);

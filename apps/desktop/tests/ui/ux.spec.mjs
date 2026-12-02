@@ -687,9 +687,11 @@ test("calls page updates continuously under sustained SSE bursts with slow list 
     let slowList = false;
     let inFlight = 0;
     let maxInFlight = 0;
+    let slowListRequests = 0;
     await page.route(/\/__byok-api__\/api\/llm-calls\?limit=200$/, async route => {
       inFlight += 1;
       maxInFlight = Math.max(maxInFlight, inFlight);
+      if (slowList) slowListRequests += 1;
       try {
         if (slowList) await new Promise(resolve => setTimeout(resolve, 600));
         const response = await route.fetch();
@@ -718,6 +720,7 @@ test("calls page updates continuously under sustained SSE bursts with slow list 
     expect(renderedMidBurst).toBe(true);
     expect(maxInFlight).toBe(1);
     await expect(page.getByRole("row")).toHaveCount(9, { timeout: 5_000 });
+    expect(slowListRequests).toBeLessThanOrEqual(3);
   } finally {
     await page.unrouteAll({ behavior: "ignoreErrors" });
     upstream.closeAllConnections();
@@ -842,4 +845,69 @@ test("home page still shows quick start when first filtered overview fails", asy
   await expect.poll(() => unfilteredRequests).toBeGreaterThanOrEqual(1);
   await expect(page.getByText("Unfiltered overview unavailable", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("快速开始", { exact: true })).toHaveCount(0);
+});
+
+test("calls page throttles busy SSE auto-refreshes to 2 seconds while keeping manual refresh immediate", async ({ page, app }) => {
+  await page.clock.install();
+  const upstream = createServer((request, response) => {
+    request.resume();
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end([
+      { type: "response.output_text.delta", delta: "ok" },
+      { type: "response.completed", response: { status: "completed", output: [] } },
+    ].map(event => `data: ${JSON.stringify(event)}\n\n`).join(""));
+  });
+  await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
+
+  try {
+    const updated = await app.api.put(`/__byok-api__/api/models/${app.model.model_hash}`, {
+      data: { ...app.model, base_url: `http://127.0.0.1:${upstream.address().port}/v1` },
+    });
+    expect(updated.ok(), await updated.text()).toBeTruthy();
+    const updatedModel = await updated.json();
+
+    let listRequests = 0;
+    const sseConnected = Promise.withResolvers();
+    page.on("response", response => {
+      const url = new URL(response.url());
+      if (url.pathname === "/__byok-api__/api/llm-calls" && response.status() === 200) {
+        listRequests += 1;
+      }
+      if (url.pathname === "/__byok-api__/api/llm-calls/events" && response.status() === 200) {
+        sseConnected.resolve();
+      }
+    });
+
+    await page.goto(`${app.origin}/__byok-api__/#/calls`);
+    await expect(page.getByText("暂无调用记录", { exact: true })).toBeVisible();
+    await sseConnected.promise;
+    await expect.poll(() => listRequests).toBeGreaterThanOrEqual(2);
+    const baselineRequests = listRequests;
+
+    // Emit 20 calls spread across 10 virtual seconds (every 500ms); auto-refreshes must stay throttled (~1 per 2s).
+    for (let index = 1; index <= 20; index += 1) {
+      const res = await app.api.post(`/__byok-api__/api/models/${updatedModel.model_hash}/test/throttle-${index}`);
+      expect(res.ok(), await res.text()).toBeTruthy();
+      await new Promise(resolve => setTimeout(resolve, 25));
+      await page.clock.fastForward(500);
+    }
+    // Flush trailing refresh after the last event.
+    await page.clock.fastForward(2_500);
+    await expect.poll(async () => (await (await app.api.get("/__byok-api__/api/llm-calls?limit=200")).json()).length).toBe(20);
+    const throttledRequests = listRequests - baselineRequests;
+    expect(throttledRequests).toBeGreaterThanOrEqual(4);
+    expect(throttledRequests).toBeLessThanOrEqual(7);
+    await expect(page.getByText("成功", { exact: true }).first()).toBeVisible();
+
+    // Clicking manual Refresh inside the 2-second throttle window must fire immediately.
+    const extraRes = await app.api.post(`/__byok-api__/api/models/${updatedModel.model_hash}/test/throttle-manual`);
+    expect(extraRes.ok(), await extraRes.text()).toBeTruthy();
+    await new Promise(resolve => setTimeout(resolve, 25));
+    const beforeManual = listRequests;
+    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await expect.poll(() => listRequests).toBe(beforeManual + 1);
+  } finally {
+    upstream.closeAllConnections();
+    await new Promise((resolve, reject) => upstream.close(error => error ? reject(error) : resolve()));
+  }
 });
