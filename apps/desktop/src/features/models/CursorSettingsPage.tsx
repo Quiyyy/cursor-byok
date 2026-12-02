@@ -284,6 +284,7 @@ export function CursorSettingsPage() {
     const group_name = groupNameDraft.trim() || null;
     const base_url = groupBaseUrlDraft.trim();
     const api_key = groupApiKeyDraft.trim();
+    let changed = false;
     setGroupSettingsBusy(true);
     try {
       for (const model of settingsGroup.models) {
@@ -297,6 +298,7 @@ export function CursorSettingsPage() {
           && input.base_url === model.base_url
           && input.api_key === model.api_key) continue;
         await api.updateModel(model.model_hash, input);
+        changed = true;
         setModelTestResults((current) => {
           const next = new Map(current);
           next.delete(model.model_hash);
@@ -307,7 +309,8 @@ export function CursorSettingsPage() {
     } catch (cause) {
       message(errorText(cause));
     } finally {
-      await modelsStore.refresh();
+      if (changed) await modelsStore.refreshAfterMutation();
+      else await modelsStore.refresh();
       setGroupSettingsBusy(false);
     }
   };

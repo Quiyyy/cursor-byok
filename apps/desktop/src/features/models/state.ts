@@ -1,4 +1,5 @@
 import { api } from "../../shared/api";
+import { refreshModelChoices } from "./choices";
 import { createStore } from "../../shared/store/createStore";
 import type { Model, ModelInput, ModelSettings, CursorModelSettings } from "../../shared/api";
 type ModelsState = {
@@ -64,6 +65,9 @@ export const modelsStore = {
       });
     }
   },
+  async refreshAfterMutation(): Promise<void> {
+    await Promise.all([modelsStore.refresh(), refreshModelChoices(true)]);
+  },
   async deleteModel(modelHash: string) {
     update({
       saving: true,
@@ -71,7 +75,7 @@ export const modelsStore = {
     });
     try {
       await api.deleteModel(modelHash);
-      await modelsStore.refresh();
+      await modelsStore.refreshAfterMutation();
       return true;
     } catch (cause) {
       update({
@@ -147,7 +151,7 @@ export const modelsStore = {
     });
     try {
       const created = await api.createModels(models);
-      await modelsStore.refresh();
+      await modelsStore.refreshAfterMutation();
       return created;
     } catch (cause) {
       update({
@@ -167,7 +171,7 @@ export const modelsStore = {
     });
     try {
       const updated = await api.updateModel(hash, model);
-      await modelsStore.refresh();
+      await modelsStore.refreshAfterMutation();
       return updated;
     } catch (cause) {
       update({
@@ -212,6 +216,7 @@ export const modelsStore = {
       update({
         models: await api.reorderModels(modelHashes)
       });
+      await refreshModelChoices(true);
       return true;
     } catch (cause) {
       update({

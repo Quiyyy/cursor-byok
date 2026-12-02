@@ -67,6 +67,56 @@ test("settings categories preserve unsaved pricing until saved", async ({ page, 
   await expect(card.getByText("$123", { exact: true })).toBeVisible();
 });
 
+test("the Commit picker follows API model changes across pages in the same window", async ({ page, app }) => {
+  const settings = page.getByRole("link", { name: "设置", exact: true });
+  const models = page.getByRole("link", { name: "模型", exact: true });
+  const commit = page.getByText("Commit 提交代码模型设置", { exact: true }).locator("xpath=ancestor::section[1]");
+  const picker = commit.getByRole("button", { name: /^筛选项：生成模型，/ });
+  const dialog = page.getByRole("dialog");
+  const added = "Review model";
+  const renamed = "Renamed API model";
+
+  await page.goto(app.origin + "/__byok-api__/#/settings");
+  await page.getByRole("button", { name: "集成", exact: true }).click();
+  await commit.getByRole("button", { name: "编辑", exact: true }).click();
+  await picker.click();
+  await expect(page.getByRole("option", { name: /Acceptance model/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await models.click();
+  await page.locator("[data-model-hash]").getByRole("button", { name: "更多", exact: true }).click();
+  await page.getByRole("menuitem", { name: "复制为新模型" }).click();
+  await dialog.getByPlaceholder("留空使用模型名称").fill(added);
+  await dialog.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page.getByRole("button", { name: added, exact: true })).toBeVisible();
+  await settings.click();
+  await picker.click();
+  await expect(page.getByRole("option", { name: new RegExp(added) })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await models.click();
+  await page.getByRole("button", { name: added, exact: true }).click();
+  await dialog.getByPlaceholder("留空使用模型名称").fill(renamed);
+  await dialog.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page.getByRole("button", { name: renamed, exact: true })).toBeVisible();
+  await settings.click();
+  await picker.click();
+  await expect(page.getByRole("option", { name: new RegExp(renamed) })).toBeVisible();
+  await expect(page.getByRole("option", { name: new RegExp(added) })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await models.click();
+  const row = page.locator("[data-model-hash]").filter({ has: page.getByRole("button", { name: renamed, exact: true }) });
+  await row.getByRole("button", { name: "更多", exact: true }).click();
+  await page.getByRole("menuitem", { name: "删除", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "删除", exact: true }).click();
+  await expect(row).toHaveCount(0);
+  await settings.click();
+  await picker.click();
+  await expect(page.getByRole("option", { name: /Acceptance model/ })).toBeVisible();
+  await expect(page.getByRole("option", { name: new RegExp(renamed) })).toHaveCount(0);
+});
+
 test("settings refresh recovers the model picker after catalog failures", async ({ page, app }) => {
   let failing = true;
   const failed = new Set();

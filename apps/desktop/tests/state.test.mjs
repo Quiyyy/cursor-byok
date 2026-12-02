@@ -83,8 +83,8 @@ test("feature failures are isolated and model mutations never query takeover", a
     requests.length = 0;
     await modelsStore.createModels([]);
     assert.equal(modelsStore.getSnapshot().models.length,2);
-    assert(requests.length > 0);
-    assert(requests.every(path=>["/models","/model-settings","/settings/cursor-model"].includes(path)),requests.join(","));
+    assert.equal(requests.filter(path=>path==="/model-options").length,1);
+    assert(requests.every(path=>["/models","/model-options","/model-settings","/settings/cursor-model"].includes(path)),requests.join(","));
   } finally {
     timers.forEach(clearTimeout);
     Object.assign(globalThis,originals);
@@ -131,6 +131,52 @@ test("takeover has an accessible retry after an initial status failure", async (
   } finally {
     timers.forEach(clearTimeout);
     Object.assign(globalThis,originals);
+    await server.close();
+  }
+});
+
+test("API model writes leave an unused picker idle and supersede an in-flight catalog read", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalWindow = globalThis.window;
+  globalThis.window = { location: { protocol: "http:", hostname: "127.0.0.1" } };
+  const firstRead = Promise.withResolvers();
+  const model = { model_hash: "one", model_id: "one", display_name: "Original" };
+  let saved = model;
+  let catalogReads = 0;
+  globalThis.fetch = async (url, options = {}) => {
+    const path = new URL(String(url), "http://127.0.0.1").pathname.replace("/__byok-api__/api", "");
+    if (path === "/model-options") {
+      const snapshot = Response.json({ models: [saved], providers: [] });
+      if (++catalogReads === 1) await firstRead.promise;
+      return snapshot;
+    }
+    if (path === "/models/one" && options.method === "PUT") {
+      saved = JSON.parse(options.body);
+      return Response.json(saved);
+    }
+    if (path === "/models") return Response.json([saved]);
+    if (path === "/model-settings" || path === "/settings/cursor-model") return Response.json({});
+    throw new Error(`Unexpected request: ${path}`);
+  };
+  const server = await createServer({ root: fileURLToPath(new URL("../", import.meta.url)), configFile: false, server: { middlewareMode: true, watch: null }, appType: "custom" });
+  try {
+    const { modelsStore } = await server.ssrLoadModule("/src/features/models/state.ts");
+    const { modelChoices, refreshModelChoices } = await server.ssrLoadModule("/src/features/models/choices.ts");
+    await modelsStore.createModels([model]);
+    assert.equal(catalogReads, 0);
+
+    const pending = refreshModelChoices();
+    const renamed = { ...model, display_name: "Renamed" };
+    await modelsStore.updateCursorModel(model.model_hash, renamed);
+    assert.equal(catalogReads, 2);
+    assert.deepEqual(modelChoices.getSnapshot().catalog.models, [renamed]);
+    firstRead.resolve();
+    await pending;
+    assert.deepEqual(modelChoices.getSnapshot().catalog.models, [renamed]);
+  } finally {
+    firstRead.resolve();
+    globalThis.fetch = originalFetch;
+    globalThis.window = originalWindow;
     await server.close();
   }
 });
