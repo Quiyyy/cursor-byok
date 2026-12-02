@@ -46,17 +46,48 @@ export function SettingsPage() {
   const [editingTab, setEditingTab] = useState(false);
   const [savingTab, setSavingTab] = useState(false);
   useEffect(() => {
-    const report = (cause: unknown) => message(cause instanceof Error ? cause.message : String(cause));
-    void api.statisticsStorage().then(setStorage).catch(report);
+    if (category !== "data") return;
+    let active = true;
+    const report = (cause: unknown) => {
+      if (active) message(cause instanceof Error ? cause.message : String(cause));
+    };
+    void api.statisticsStorage().then((next) => {
+      if (active) setStorage(next);
+    }).catch(report);
+    return () => {
+      active = false;
+    };
+  }, [category, message]);
+
+  useEffect(() => {
+    if (category !== "network" || outboundProxy !== null) return;
+    let active = true;
     void api.proxySettings().then((next) => {
+      if (!active) return;
       setOutboundProxy(next);
       setProxyDraft({ mode: next.mode, address: next.address, auth_enabled: next.auth_enabled, username: next.username, password: "" });
-    }).catch(report);
+    }).catch((cause) => {
+      if (active) message(cause instanceof Error ? cause.message : String(cause));
+    });
+    return () => {
+      active = false;
+    };
+  }, [category, message, outboundProxy]);
+
+  useEffect(() => {
+    if (category !== "network" || tabSettings !== null) return;
+    let active = true;
     void api.tabSettings().then((next) => {
+      if (!active) return;
       setTabSettings(next);
       setTabDraft(next);
-    }).catch(report);
-  }, [message]);
+    }).catch((cause) => {
+      if (active) message(cause instanceof Error ? cause.message : String(cause));
+    });
+    return () => {
+      active = false;
+    };
+  }, [category, message, tabSettings]);
   useEffect(() => {
     setProxyPort(String(ports.proxy_port));
     setServicePort(String(ports.service_port));

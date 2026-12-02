@@ -176,7 +176,7 @@
         },
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 192,
+          "line": 223,
           "column": 84
         },
         {
@@ -205,7 +205,7 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 76,
+          "line": 270,
           "column": 38
         },
         {
@@ -342,7 +342,7 @@
       "refs": [
         {
           "file": "features/home/HomePage.tsx",
-          "line": 158,
+          "line": 193,
           "column": 104
         }
       ]
@@ -354,7 +354,7 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 75,
+          "line": 269,
           "column": 32
         },
         {
@@ -466,7 +466,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 106,
+          "line": 137,
           "column": 38
         }
       ]
@@ -490,7 +490,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 257,
+          "line": 288,
           "column": 28
         }
       ]
@@ -874,7 +874,7 @@
       "refs": [
         {
           "file": "features/home/HomePage.tsx",
-          "line": 166,
+          "line": 201,
           "column": 51
         }
       ]
@@ -898,7 +898,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 261,
+          "line": 292,
           "column": 86
         }
       ]
@@ -948,17 +948,17 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 75,
+          "line": 106,
           "column": 42
         },
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 197,
+          "line": 228,
           "column": 24
         },
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 224,
+          "line": 255,
           "column": 60
         }
       ]
@@ -1136,7 +1136,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 131,
+          "line": 162,
           "column": 15
         }
       ]
@@ -1148,7 +1148,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 286,
+          "line": 317,
           "column": 24
         }
       ]
@@ -1174,7 +1174,7 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 61,
+          "line": 255,
           "column": 28
         }
       ]
@@ -1238,12 +1238,12 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 61,
+          "line": 255,
           "column": 109
         },
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 75,
+          "line": 269,
           "column": 71
         },
         {
@@ -1407,12 +1407,12 @@
         },
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 188,
+          "line": 219,
           "column": 83
         },
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 278,
+          "line": 309,
           "column": 22
         },
         {
@@ -1492,7 +1492,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 155,
+          "line": 186,
           "column": 15
         }
       ]
@@ -1586,12 +1586,12 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 66,
+          "line": 260,
           "column": 95
         },
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 66,
+          "line": 260,
           "column": 128
         }
       ]
@@ -1680,7 +1680,7 @@
       "refs": [
         {
           "file": "features/home/HomePage.tsx",
-          "line": 141,
+          "line": 176,
           "column": 20
         }
       ]
@@ -1774,7 +1774,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 288,
+          "line": 319,
           "column": 42
         }
       ]
@@ -1864,7 +1864,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 268,
+          "line": 299,
           "column": 16
         }
       ]
@@ -1967,7 +1967,7 @@
       "refs": [
         {
           "file": "features/home/HomePage.tsx",
-          "line": 167,
+          "line": 202,
           "column": 107
         }
       ]
@@ -2119,7 +2119,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 162,
+          "line": 193,
           "column": 66
         }
       ]
@@ -2131,7 +2131,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 170,
+          "line": 201,
           "column": 34
         }
       ]
@@ -2177,7 +2177,7 @@
       "refs": [
         {
           "file": "features/home/HomePage.tsx",
-          "line": 158,
+          "line": 193,
           "column": 115
         }
       ]
@@ -2266,7 +2266,7 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 49,
+          "line": 243,
           "column": 7
         }
       ]
@@ -2789,7 +2789,7 @@
       "refs": [
         {
           "file": "features/home/HomePage.tsx",
-          "line": 157,
+          "line": 192,
           "column": 51
         }
       ]
@@ -2801,7 +2801,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 172,
+          "line": 203,
           "column": 27
         }
       ]
@@ -2825,7 +2825,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 171,
+          "line": 202,
           "column": 26
         }
       ]
@@ -2837,7 +2837,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 186,
+          "line": 217,
           "column": 28
         }
       ]
@@ -3133,7 +3133,7 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 61,
+          "line": 255,
           "column": 72
         },
         {
@@ -3174,7 +3174,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 303,
+          "line": 334,
           "column": 96
         }
       ]
@@ -3212,7 +3212,7 @@
       "refs": [
         {
           "file": "features/home/HomePage.tsx",
-          "line": 151,
+          "line": 186,
           "column": 119
         }
       ]
@@ -3236,7 +3236,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 164,
+          "line": 195,
           "column": 7
         }
       ]
@@ -3336,7 +3336,7 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 74,
+          "line": 268,
           "column": 62
         }
       ]
@@ -3449,7 +3449,7 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 79,
+          "line": 273,
           "column": 31
         },
         {
@@ -3543,7 +3543,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 261,
+          "line": 292,
           "column": 33
         }
       ]
@@ -3555,7 +3555,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 106,
+          "line": 137,
           "column": 55
         }
       ]
@@ -3873,7 +3873,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 246,
+          "line": 277,
           "column": 18
         }
       ]
@@ -3940,7 +3940,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 165,
+          "line": 196,
           "column": 7
         }
       ]
@@ -4017,7 +4017,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 279,
+          "line": 310,
           "column": 23
         }
       ]
@@ -4072,7 +4072,7 @@
       "refs": [
         {
           "file": "App.tsx",
-          "line": 55,
+          "line": 61,
           "column": 21
         }
       ]
@@ -4084,7 +4084,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 149,
+          "line": 180,
           "column": 83
         }
       ]
@@ -4149,7 +4149,7 @@
       "refs": [
         {
           "file": "features/home/HomePage.tsx",
-          "line": 148,
+          "line": 183,
           "column": 97
         }
       ]
@@ -4236,7 +4236,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 168,
+          "line": 199,
           "column": 29
         }
       ]
@@ -4444,7 +4444,7 @@
       "refs": [
         {
           "file": "features/home/HomePage.tsx",
-          "line": 167,
+          "line": 202,
           "column": 96
         }
       ]
@@ -4538,7 +4538,7 @@
         },
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 72,
+          "line": 266,
           "column": 39
         },
         {
@@ -4728,7 +4728,7 @@
       "refs": [
         {
           "file": "features/home/HomePage.tsx",
-          "line": 147,
+          "line": 182,
           "column": 51
         }
       ]
@@ -4908,7 +4908,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 169,
+          "line": 200,
           "column": 29
         }
       ]
@@ -5052,7 +5052,7 @@
       "refs": [
         {
           "file": "features/home/HomePage.tsx",
-          "line": 152,
+          "line": 187,
           "column": 92
         },
         {
@@ -5156,7 +5156,7 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 68,
+          "line": 262,
           "column": 32
         }
       ]
@@ -5197,7 +5197,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 68,
+          "line": 99,
           "column": 34
         }
       ]
@@ -5340,7 +5340,7 @@
         },
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 189,
+          "line": 220,
           "column": 135
         },
         {
@@ -5374,7 +5374,7 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 76,
+          "line": 270,
           "column": 117
         },
         {
@@ -5391,7 +5391,7 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 53,
+          "line": 247,
           "column": 11
         }
       ]
@@ -5465,7 +5465,7 @@
       "refs": [
         {
           "file": "features/home/HomePage.tsx",
-          "line": 142,
+          "line": 177,
           "column": 109
         }
       ]
@@ -5691,7 +5691,7 @@
         },
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 67,
+          "line": 261,
           "column": 62
         }
       ]
@@ -5772,7 +5772,7 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 63,
+          "line": 257,
           "column": 73
         },
         {
@@ -6003,7 +6003,7 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 62,
+          "line": 256,
           "column": 73
         }
       ]
@@ -6015,7 +6015,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 162,
+          "line": 193,
           "column": 45
         }
       ]
@@ -6087,7 +6087,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 260,
+          "line": 291,
           "column": 24
         }
       ]
@@ -6483,6 +6483,18 @@
         }
       ]
     },
+    "c92ecc9d2e187996": {
+      "source": "刷新调用记录超时",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/state.ts",
+          "line": 19,
+          "column": 11
+        }
+      ]
+    },
     "c98e118e0a43f078": {
       "source": "模型",
       "kind": "text",
@@ -6609,12 +6621,12 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 244,
+          "line": 275,
           "column": 24
         },
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 250,
+          "line": 281,
           "column": 22
         }
       ]
@@ -6626,7 +6638,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 211,
+          "line": 242,
           "column": 23
         }
       ]
@@ -6756,7 +6768,7 @@
       "refs": [
         {
           "file": "features/home/HomePage.tsx",
-          "line": 161,
+          "line": 196,
           "column": 73
         }
       ]
@@ -6953,7 +6965,7 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 54,
+          "line": 248,
           "column": 11
         },
         {
@@ -6970,7 +6982,7 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 76,
+          "line": 270,
           "column": 76
         },
         {
@@ -7023,7 +7035,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 299,
+          "line": 330,
           "column": 25
         },
         {
@@ -7057,7 +7069,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 300,
+          "line": 331,
           "column": 45
         }
       ]
@@ -7227,7 +7239,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 81,
+          "line": 112,
           "column": 17
         }
       ]
@@ -7344,7 +7356,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 241,
+          "line": 272,
           "column": 28
         }
       ]
@@ -7442,7 +7454,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 230,
+          "line": 261,
           "column": 18
         }
       ]
@@ -7545,7 +7557,7 @@
       "refs": [
         {
           "file": "features/home/HomePage.tsx",
-          "line": 148,
+          "line": 183,
           "column": 86
         }
       ]
@@ -7759,7 +7771,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 198,
+          "line": 229,
           "column": 23
         }
       ]
@@ -7940,7 +7952,7 @@
       "refs": [
         {
           "file": "features/home/HomePage.tsx",
-          "line": 212,
+          "line": 247,
           "column": 25
         },
         {
@@ -7984,7 +7996,7 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 289,
+          "line": 320,
           "column": 38
         }
       ]
@@ -8026,7 +8038,7 @@
         },
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 189,
+          "line": 220,
           "column": 123
         },
         {
@@ -8043,17 +8055,17 @@
       "refs": [
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 76,
+          "line": 107,
           "column": 46
         },
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 210,
+          "line": 241,
           "column": 24
         },
         {
           "file": "features/settings/SettingsPage.tsx",
-          "line": 225,
+          "line": 256,
           "column": 60
         }
       ]

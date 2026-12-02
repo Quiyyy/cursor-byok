@@ -352,3 +352,562 @@ test("overview matches the preview navigation and chart layout at both desktop s
     expect(Math.abs(heading.y + heading.height / 2 - legend.y - legend.height / 2)).toBeLessThan(2);
   }
 });
+
+test("calls page refreshes via SSE without 2-second idle polling", async ({ page, app }) => {
+  const errors = [];
+  page.on("pageerror", error => errors.push(String(error)));
+  page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
+
+  const releaseUpstream = Promise.withResolvers();
+  const upstreamHit = Promise.withResolvers();
+  const upstream = createServer((request, response) => {
+    request.resume();
+    upstreamHit.resolve();
+    void releaseUpstream.promise.then(() => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end([
+        { type: "response.output_text.delta", delta: "ok" },
+        { type: "response.completed", response: { status: "completed", output: [] } },
+      ].map(event => `data: ${JSON.stringify(event)}\n\n`).join(""));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
+
+  try {
+    const updated = await app.api.put(`/__byok-api__/api/models/${app.model.model_hash}`, {
+      data: { ...app.model, base_url: `http://127.0.0.1:${upstream.address().port}/v1` },
+    });
+    expect(updated.ok(), await updated.text()).toBeTruthy();
+    const updatedModel = await updated.json();
+
+    let listRequests = 0;
+    let sseRequests = 0;
+    page.on("request", request => {
+      const url = new URL(request.url());
+      if (url.pathname === "/__byok-api__/api/llm-calls") listRequests += 1;
+      if (url.pathname === "/__byok-api__/api/llm-calls/events") sseRequests += 1;
+    });
+
+    await page.goto(`${app.origin}/__byok-api__/#/calls`);
+    await expect(page.getByText("暂无调用记录", { exact: true })).toBeVisible();
+    await expect.poll(() => sseRequests).toBeGreaterThanOrEqual(1);
+    // Allow the initial post-open handshake refresh to settle before measuring idle behavior.
+    await page.waitForTimeout(250);
+    const baselineRequests = listRequests;
+
+    // Wait longer than the legacy 2-second polling interval while idle; SSE must not poll.
+    await page.waitForTimeout(2_600);
+    expect(listRequests).toBe(baselineRequests);
+
+    // Trigger a live call on the server; CallsPage must update automatically via SSE.
+    const testCallPromise = app.api.post(`/__byok-api__/api/models/${updatedModel.model_hash}/test/sse-live-1`);
+    await upstreamHit.promise;
+    await expect(page.getByText("进行中", { exact: true })).toBeVisible();
+
+    releaseUpstream.resolve();
+    const testCallResponse = await testCallPromise;
+    expect(testCallResponse.ok(), await testCallResponse.text()).toBeTruthy();
+    await expect(page.getByText("成功", { exact: true })).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally {
+    releaseUpstream.resolve();
+    upstream.closeAllConnections();
+    await new Promise((resolve, reject) => upstream.close(error => error ? reject(error) : resolve()));
+  }
+});
+
+test("home page keeps default charts visible and skips redundant unfiltered overview queries", async ({ page, app }) => {
+  const errors = [];
+  page.on("pageerror", error => errors.push(String(error)));
+  page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
+
+  const overviewRequests = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname === "/__byok-api__/api/overview") {
+      overviewRequests.push({ hasQuery: url.search.length > 0, bucketMs: url.searchParams.get("bucket_ms") });
+    }
+  });
+
+  // Case 1: onboarding dismissed skips unfiltered full-history query while rendering default charts.
+  await page.goto(`${app.origin}/__byok-api__/#/models`);
+  await page.evaluate(() => localStorage.setItem("byok.onboarding.dismissed", "1"));
+  overviewRequests.length = 0;
+  await page.goto(`${app.origin}/__byok-api__/#/`);
+  await expect(page.getByRole("region", { name: "调用统计", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Token 用量", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "活跃度", exact: true })).toBeVisible();
+  await expect(page.locator("[aria-label='过去一年的 Token 用量日历'] canvas")).toBeVisible();
+  await expect.poll(() => overviewRequests.some(req => req.hasQuery && !req.bucketMs)).toBeTruthy();
+  await expect.poll(() => overviewRequests.some(req => req.bucketMs === "86400000")).toBeTruthy();
+  expect(overviewRequests.filter(req => !req.hasQuery)).toHaveLength(0);
+
+  // Case 2: onboarding not dismissed, but filtered 30d overview already proves a successful call.
+  const upstream = createServer((request, response) => {
+    request.resume();
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end([
+      { type: "response.output_text.delta", delta: "ok" },
+      { type: "response.completed", response: { status: "completed", output: [] } },
+    ].map(event => `data: ${JSON.stringify(event)}\n\n`).join(""));
+  });
+  await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
+  try {
+    const updated = await app.api.put(`/__byok-api__/api/models/${app.model.model_hash}`, {
+      data: { ...app.model, base_url: `http://127.0.0.1:${upstream.address().port}/v1` },
+    });
+    expect(updated.ok(), await updated.text()).toBeTruthy();
+    const updatedModel = await updated.json();
+    const callRes = await app.api.post(`/__byok-api__/api/models/${updatedModel.model_hash}/test/home-unfiltered-skip`);
+    expect(callRes.ok(), await callRes.text()).toBeTruthy();
+
+    await page.route("**/api/harness/cursor/status", route => route.fulfill({
+      json: { ca: "ready", integration: "disabled", settings_applied: false },
+    }));
+    await page.evaluate(() => localStorage.removeItem("byok.onboarding.dismissed"));
+    overviewRequests.length = 0;
+    await page.reload();
+    await expect(page.getByText("已验证", { exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Token 用量", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "活跃度", exact: true })).toBeVisible();
+    expect(overviewRequests.filter(req => !req.hasQuery)).toHaveLength(0);
+    expect(errors).toEqual([]);
+  } finally {
+    upstream.closeAllConnections();
+    await new Promise((resolve, reject) => upstream.close(error => error ? reject(error) : resolve()));
+  }
+});
+
+test("lazy kept-alive routes preserve state, lazy-load settings categories, and re-render home charts cleanly", async ({ page, app }) => {
+  const errors = [];
+  page.on("pageerror", error => errors.push(String(error)));
+  page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
+
+  const settingsApiPaths = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith("/__byok-api__/api/settings/")) {
+      settingsApiPaths.push(url.pathname);
+    }
+  });
+
+  await page.addInitScript(() => localStorage.setItem("byok.onboarding.dismissed", "1"));
+  await page.goto(`${app.origin}/__byok-api__/#/`);
+  await expect(page.getByRole("heading", { name: "Token 用量", exact: true })).toBeVisible();
+  await expect(page.locator("[aria-label='过去一年的 Token 用量日历'] canvas")).toBeVisible();
+
+  // Mutate HomePage state before navigating away.
+  await page.getByRole("radio", { name: "7 天", exact: true }).click();
+  await expect(page.getByRole("radio", { name: "7 天", exact: true })).toBeChecked();
+
+  // Navigate to lazy CallsPage and mutate filter state.
+  await page.getByRole("link", { name: "调用", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "调用", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "筛选", exact: true }).click();
+  const searchInput = page.getByRole("textbox", { name: "搜索模型、错误或调用 ID", exact: true });
+  await searchInput.fill("keepalive-filter-token");
+
+  // Wait past keepalive-for-react's 200ms Activity hide delay so HomePage disposes canvas instances.
+  await page.waitForTimeout(350);
+
+  // Navigate to lazy SettingsPage and verify category-specific endpoints are deferred until visited.
+  settingsApiPaths.length = 0;
+  await page.getByRole("link", { name: "设置", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "设置", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "通用", exact: true })).toHaveAttribute("aria-current", "page");
+  await page.waitForTimeout(150);
+  expect(settingsApiPaths).not.toContain("/__byok-api__/api/settings/storage/statistics");
+  expect(settingsApiPaths).not.toContain("/__byok-api__/api/settings/proxy");
+  expect(settingsApiPaths).not.toContain("/__byok-api__/api/settings/tab");
+
+  await page.getByRole("button", { name: "网络", exact: true }).click();
+  await expect.poll(() => settingsApiPaths.includes("/__byok-api__/api/settings/proxy")).toBeTruthy();
+  await expect.poll(() => settingsApiPaths.includes("/__byok-api__/api/settings/tab")).toBeTruthy();
+
+  await page.getByRole("button", { name: "数据", exact: true }).click();
+  await expect.poll(() => settingsApiPaths.includes("/__byok-api__/api/settings/storage/statistics")).toBeTruthy();
+
+  // Return to CallsPage and verify filter state survived KeepAlive.
+  await page.getByRole("link", { name: "调用", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "搜索模型、错误或调用 ID", exact: true })).toHaveValue("keepalive-filter-token");
+
+  // Return to HomePage and verify both filter state and re-initialized canvases render cleanly.
+  await page.getByRole("link", { name: "概览", exact: true }).click();
+  await expect(page.getByRole("radio", { name: "7 天", exact: true })).toBeChecked();
+  const tokenCanvas = page.getByRole("heading", { name: "Token 用量", exact: true }).locator("xpath=ancestor::section[1]").locator("canvas").first();
+  const calendarCanvas = page.locator("[aria-label='过去一年的 Token 用量日历'] canvas").first();
+  await expect(tokenCanvas).toBeVisible();
+  await expect(calendarCanvas).toBeVisible();
+  await expect.poll(async () => {
+    const [a, b] = await Promise.all([tokenCanvas.boundingBox(), calendarCanvas.boundingBox()]);
+    return Boolean(a && b && a.width > 100 && a.height > 40 && b.width > 100 && b.height > 40);
+  }).toBeTruthy();
+  expect(errors).toEqual([]);
+});
+
+test("settings network tab fetches proxy and tab settings once each without self-cancellation", async ({ page, app }) => {
+  let proxyRequests = 0;
+  let tabRequests = 0;
+  const tabSeen = Promise.withResolvers();
+  const releaseTab = Promise.withResolvers();
+
+  await page.route("**/__byok-api__/api/settings/proxy", async route => {
+    proxyRequests += 1;
+    const response = await route.fetch();
+    await route.fulfill({ response });
+  });
+  await page.route("**/__byok-api__/api/settings/tab", async route => {
+    tabRequests += 1;
+    tabSeen.resolve();
+    await releaseTab.promise;
+    const response = await route.fetch();
+    await route.fulfill({ response });
+  });
+
+  await page.goto(`${app.origin}/__byok-api__/#/settings`);
+  await expect(page.getByRole("heading", { name: "设置", exact: true })).toBeVisible();
+  expect(proxyRequests).toBe(0);
+  expect(tabRequests).toBe(0);
+
+  await page.getByRole("button", { name: "网络", exact: true }).click();
+  // Proxy resolves while tab is still in flight; resolving proxy must NOT cancel and re-fetch tab.
+  await expect(page.getByText("默认", { exact: true })).toBeVisible();
+  await tabSeen.promise;
+  releaseTab.resolve();
+  await expect(page.getByText("官方直连", { exact: true })).toBeVisible();
+  await page.waitForTimeout(150);
+  expect(proxyRequests).toBe(1);
+  expect(tabRequests).toBe(1);
+});
+
+test("home onboarding card stays visible without unmounting during refresh and transient refresh failure", async ({ page, app }) => {
+  await page.route("**/api/harness/cursor/status", route => route.fulfill({
+    json: { ca: "ready", integration: "disabled", settings_applied: false },
+  }));
+
+  await page.goto(`${app.origin}/__byok-api__/#/`);
+  await expect(page.getByText("快速开始", { exact: true })).toBeVisible();
+  await expect(page.getByText("建议验证", { exact: true })).toBeVisible();
+  await page.getByText("快速开始", { exact: true }).evaluate((el) => { el.dataset.mountedBeforeRefresh = "1"; });
+
+  // Hold the next refresh in flight and fail it transiently; onboarding must neither unmount nor vanish.
+  let intercepted = 0;
+  const refreshInFlight = Promise.withResolvers();
+  const releaseRefresh = Promise.withResolvers();
+  await page.route(/\/__byok-api__\/api\/overview(\?.*)?$/, async route => {
+    intercepted += 1;
+    refreshInFlight.resolve();
+    await releaseRefresh.promise;
+    await route.fulfill({ status: 503, json: { message: "Temporary overview failure" } });
+  });
+
+  await page.getByRole("button", { name: "自定义", exact: true }).click();
+  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  await refreshInFlight.promise;
+  await expect(page.locator("[data-mounted-before-refresh='1']")).toBeVisible();
+  await expect(page.getByText("建议验证", { exact: true })).toBeVisible();
+
+  releaseRefresh.resolve();
+  await expect(page.getByText("Temporary overview failure", { exact: true }).first()).toBeVisible();
+  await expect(page.locator("[data-mounted-before-refresh='1']")).toBeVisible();
+  await expect(page.getByText("建议验证", { exact: true })).toBeVisible();
+  expect(intercepted).toBeGreaterThanOrEqual(1);
+
+  // Subsequent healthy refresh keeps the same onboarding card mounted without flashing.
+  await page.unroute(/\/__byok-api__\/api\/overview(\?.*)?$/);
+  await page.getByRole("button", { name: "自定义", exact: true }).click();
+  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  await expect(page.getByRole("radio", { name: "30 天", exact: true })).toBeEnabled();
+  await expect(page.locator("[data-mounted-before-refresh='1']")).toBeVisible();
+  await expect(page.getByText("建议验证", { exact: true })).toBeVisible();
+});
+
+test("calls page initial SSE open catches a call completed before subscription established", async ({ page, app }) => {
+  const upstream = createServer((request, response) => {
+    request.resume();
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end([
+      { type: "response.output_text.delta", delta: "ok" },
+      { type: "response.completed", response: { status: "completed", output: [] } },
+    ].map(event => `data: ${JSON.stringify(event)}\n\n`).join(""));
+  });
+  await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
+
+  const sseIntercepted = Promise.withResolvers();
+  const releaseSse = Promise.withResolvers();
+  try {
+    const updated = await app.api.put(`/__byok-api__/api/models/${app.model.model_hash}`, {
+      data: { ...app.model, base_url: `http://127.0.0.1:${upstream.address().port}/v1` },
+    });
+    expect(updated.ok(), await updated.text()).toBeTruthy();
+    const updatedModel = await updated.json();
+
+    await page.route("**/__byok-api__/api/llm-calls/events", async route => {
+      sseIntercepted.resolve();
+      await releaseSse.promise;
+      await route.continue();
+    });
+
+    await page.goto(`${app.origin}/__byok-api__/#/calls`);
+    await expect(page.getByText("暂无调用记录", { exact: true })).toBeVisible();
+    await sseIntercepted.promise;
+
+    // Complete a call strictly BEFORE the server creates the SSE broadcast subscription.
+    const completed = await app.api.post(`/__byok-api__/api/models/${updatedModel.model_hash}/test/before-sse-open`);
+    expect(completed.ok(), await completed.text()).toBeTruthy();
+
+    // Once the initial EventSource handshake opens, CallsPage must refresh and display the completed call.
+    releaseSse.resolve();
+    await expect(page.getByText("成功", { exact: true })).toBeVisible({ timeout: 3_000 });
+  } finally {
+    releaseSse.resolve();
+    upstream.closeAllConnections();
+    await new Promise((resolve, reject) => upstream.close(error => error ? reject(error) : resolve()));
+  }
+});
+
+test("calls page updates continuously under sustained SSE bursts with slow list responses", async ({ page, app }) => {
+  const upstream = createServer((request, response) => {
+    request.resume();
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end([
+      { type: "response.output_text.delta", delta: "ok" },
+      { type: "response.completed", response: { status: "completed", output: [] } },
+    ].map(event => `data: ${JSON.stringify(event)}\n\n`).join(""));
+  });
+  await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
+
+  try {
+    const updated = await app.api.put(`/__byok-api__/api/models/${app.model.model_hash}`, {
+      data: { ...app.model, base_url: `http://127.0.0.1:${upstream.address().port}/v1` },
+    });
+    expect(updated.ok(), await updated.text()).toBeTruthy();
+    const updatedModel = await updated.json();
+
+    let slowList = false;
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let slowListRequests = 0;
+    await page.route(/\/__byok-api__\/api\/llm-calls\?limit=200$/, async route => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      if (slowList) slowListRequests += 1;
+      try {
+        if (slowList) await new Promise(resolve => setTimeout(resolve, 600));
+        const response = await route.fetch();
+        await route.fulfill({ response });
+      } finally {
+        inFlight -= 1;
+      }
+    });
+
+    await page.goto(`${app.origin}/__byok-api__/#/calls`);
+    await expect(page.getByText("暂无调用记录", { exact: true })).toBeVisible();
+    await page.waitForTimeout(250);
+
+    // Emit calls every 230ms while each /api/llm-calls fetch takes 600ms.
+    slowList = true;
+    let renderedMidBurst = false;
+    for (let index = 1; index <= 8; index += 1) {
+      const response = await app.api.post(`/__byok-api__/api/models/${updatedModel.model_hash}/test/burst-${index}`);
+      expect(response.ok(), await response.text()).toBeTruthy();
+      if (index < 8 && await page.getByText("成功", { exact: true }).first().isVisible()) {
+        renderedMidBurst = true;
+      }
+      await page.waitForTimeout(230);
+    }
+
+    expect(renderedMidBurst).toBe(true);
+    expect(maxInFlight).toBe(1);
+    await expect(page.getByRole("row")).toHaveCount(9, { timeout: 5_000 });
+    expect(slowListRequests).toBeLessThanOrEqual(3);
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    upstream.closeAllConnections();
+    await new Promise((resolve, reject) => upstream.close(error => error ? reject(error) : resolve()));
+  }
+});
+
+test("calls page reconciles external DB changes without SSE events while visible and stops when inactive", async ({ page, app }) => {
+  await page.clock.install();
+  let externalCallVisible = false;
+  let listRequests = 0;
+  const externalCall = {
+    source: "external_api",
+    call_id: "external-instance-call-1",
+    run_id: "run-ext-1",
+    conversation_id: "conv-ext-1",
+    model_hash: app.model.model_hash,
+    provider_type: "openai",
+    provider_url: "http://127.0.0.1:1/v1/responses",
+    request_type: "responses",
+    request_url: "/v1/responses",
+    model_id: "gpt-test",
+    display_name: "Cross-instance model",
+    reasoning_effort: null,
+    fast: false,
+    status: "completed",
+    finish_reason: "stop",
+    created_at_ms: Date.now(),
+    ttfb_ms: 80,
+    ttft_ms: 100,
+    ttfr_ms: 90,
+    duration_ms: 200,
+    input_tokens: 10,
+    output_tokens: 5,
+    total_tokens: 15,
+    cache_read_tokens: 0,
+    cache_write_tokens: 0,
+    reasoning_tokens: 0,
+    message_count: 1,
+    tool_count: 0,
+    http_status: 200,
+    error_kind: null,
+    error_message: null,
+    detailed: false,
+  };
+
+  const sseConnected = Promise.withResolvers();
+  page.on("response", response => {
+    if (new URL(response.url()).pathname === "/__byok-api__/api/llm-calls/events" && response.status() === 200) {
+      sseConnected.resolve();
+    }
+  });
+  await page.route(/\/__byok-api__\/api\/llm-calls\?limit=200$/, async route => {
+    listRequests += 1;
+    await route.fulfill({ status: 200, json: externalCallVisible ? [externalCall] : [] });
+  });
+
+  await page.goto(`${app.origin}/__byok-api__/#/calls`);
+  await expect(page.getByText("暂无调用记录", { exact: true })).toBeVisible();
+  await sseConnected.promise;
+  // Wait for both initial mount and post-open handshake refreshes to complete before mutating DB.
+  await expect.poll(() => listRequests).toBeGreaterThanOrEqual(2);
+  const requestsBeforeExternalWrite = listRequests;
+
+  // Another server instance writes a call to shared SQLite without emitting on this SSE stream.
+  externalCallVisible = true;
+  await page.clock.fastForward(10_500);
+  await expect(page.getByText("Cross-instance model", { exact: true })).toBeVisible();
+  expect(listRequests).toBeGreaterThan(requestsBeforeExternalWrite);
+
+  // Switching away via KeepAlive must stop reconciliation completely.
+  await page.getByRole("link", { name: "模型", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "模型", exact: true })).toBeVisible();
+  const requestsAfterLeave = listRequests;
+  await page.clock.fastForward(25_000);
+  expect(listRequests).toBe(requestsAfterLeave);
+});
+
+test("home page still shows quick start when first filtered overview fails", async ({ page, app }) => {
+  let takeoverEnabled = false;
+  let failUnfiltered = false;
+  let unfilteredRequests = 0;
+
+  await page.route("**/api/harness/cursor/status", route => route.fulfill({
+    json: { ca: "ready", integration: takeoverEnabled ? "enabled" : "disabled", settings_applied: takeoverEnabled },
+  }));
+  await page.route(/\/__byok-api__\/api\/overview(\?.*)?$/, async route => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has("start_ms") && !url.searchParams.has("bucket_ms")) {
+      await route.fulfill({ status: 503, json: { message: "Filtered overview unavailable" } });
+      return;
+    }
+    if (!url.search) {
+      unfilteredRequests += 1;
+      if (failUnfiltered) {
+        await route.fulfill({ status: 503, json: { message: "Unfiltered overview unavailable" } });
+        return;
+      }
+    }
+    const response = await route.fetch();
+    await route.fulfill({ response });
+  });
+
+  // Case 1: setup incomplete (takeover off) + first filtered overview fails -> unfiltered fallback runs and shows quick start.
+  await page.goto(`${app.origin}/__byok-api__/#/`);
+  await expect.poll(() => unfilteredRequests).toBeGreaterThanOrEqual(1);
+  await expect(page.getByText("快速开始", { exact: true })).toBeVisible();
+  await expect(page.getByText("建议验证", { exact: true })).toBeVisible();
+
+  // Case 2: models + takeover ready, first filtered overview fails -> falls back to unfiltered overview and renders quick start.
+  takeoverEnabled = true;
+  unfilteredRequests = 0;
+  await page.reload();
+  await expect.poll(() => unfilteredRequests).toBeGreaterThanOrEqual(1);
+  await expect(page.getByText("快速开始", { exact: true })).toBeVisible();
+  await expect(page.getByText("建议验证", { exact: true })).toBeVisible();
+
+  // Case 3: both filtered and unfiltered overview fail -> never fabricate onboarding state.
+  failUnfiltered = true;
+  unfilteredRequests = 0;
+  await page.reload();
+  await expect.poll(() => unfilteredRequests).toBeGreaterThanOrEqual(1);
+  await expect(page.getByText("Unfiltered overview unavailable", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("快速开始", { exact: true })).toHaveCount(0);
+});
+
+test("calls page throttles busy SSE auto-refreshes to 2 seconds while keeping manual refresh immediate", async ({ page, app }) => {
+  await page.clock.install();
+  const upstream = createServer((request, response) => {
+    request.resume();
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end([
+      { type: "response.output_text.delta", delta: "ok" },
+      { type: "response.completed", response: { status: "completed", output: [] } },
+    ].map(event => `data: ${JSON.stringify(event)}\n\n`).join(""));
+  });
+  await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
+
+  try {
+    const updated = await app.api.put(`/__byok-api__/api/models/${app.model.model_hash}`, {
+      data: { ...app.model, base_url: `http://127.0.0.1:${upstream.address().port}/v1` },
+    });
+    expect(updated.ok(), await updated.text()).toBeTruthy();
+    const updatedModel = await updated.json();
+
+    let listRequests = 0;
+    const sseConnected = Promise.withResolvers();
+    page.on("response", response => {
+      const url = new URL(response.url());
+      if (url.pathname === "/__byok-api__/api/llm-calls" && response.status() === 200) {
+        listRequests += 1;
+      }
+      if (url.pathname === "/__byok-api__/api/llm-calls/events" && response.status() === 200) {
+        sseConnected.resolve();
+      }
+    });
+
+    await page.goto(`${app.origin}/__byok-api__/#/calls`);
+    await expect(page.getByText("暂无调用记录", { exact: true })).toBeVisible();
+    await sseConnected.promise;
+    await expect.poll(() => listRequests).toBeGreaterThanOrEqual(2);
+    const baselineRequests = listRequests;
+
+    // Emit 20 calls spread across 10 virtual seconds (every 500ms); auto-refreshes must stay throttled (~1 per 2s).
+    for (let index = 1; index <= 20; index += 1) {
+      const res = await app.api.post(`/__byok-api__/api/models/${updatedModel.model_hash}/test/throttle-${index}`);
+      expect(res.ok(), await res.text()).toBeTruthy();
+      await new Promise(resolve => setTimeout(resolve, 25));
+      await page.clock.fastForward(500);
+    }
+    // Flush trailing refresh after the last event.
+    await page.clock.fastForward(2_500);
+    await expect.poll(async () => (await (await app.api.get("/__byok-api__/api/llm-calls?limit=200")).json()).length).toBe(20);
+    const throttledRequests = listRequests - baselineRequests;
+    expect(throttledRequests).toBeGreaterThanOrEqual(4);
+    expect(throttledRequests).toBeLessThanOrEqual(7);
+    await expect(page.getByText("成功", { exact: true }).first()).toBeVisible();
+
+    // Clicking manual Refresh inside the 2-second throttle window must fire immediately.
+    const extraRes = await app.api.post(`/__byok-api__/api/models/${updatedModel.model_hash}/test/throttle-manual`);
+    expect(extraRes.ok(), await extraRes.text()).toBeTruthy();
+    await new Promise(resolve => setTimeout(resolve, 25));
+    const beforeManual = listRequests;
+    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await expect.poll(() => listRequests).toBe(beforeManual + 1);
+  } finally {
+    upstream.closeAllConnections();
+    await new Promise((resolve, reject) => upstream.close(error => error ? reject(error) : resolve()));
+  }
+});

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { OverviewActivity } from "./overview/OverviewActivity";
 import { DailyTokenUsageChart } from "./charts/DailyTokenUsageChart";
@@ -12,7 +12,7 @@ import { Card } from "../../shared/ui/Card";
 import { useCursorStore } from "../cursor/state";
 import { useModelsStore } from "../models/state";
 import { usePluginsStore } from "../plugins/state";
-import { useOverview } from "./useOverview";
+import { useOverview, useOverviewRevision } from "./useOverview";
 import { configuredModelOptions } from "../../shared/utils/configuredModelOptions";
 import { formatTimeInput, parseTimeInput } from "../../shared/utils/parseTimeInput";
 import { useI18n } from "../../i18n/store";
@@ -63,10 +63,34 @@ export function HomePage() {
   const [appliedModels, setAppliedModels] = useState<string[]>([]);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [onboardingDismissed, setOnboardingDismissed] = useState(readOnboardingDismissed);
+  const [confirmedSuccessEpoch, setConfirmedSuccessEpoch] = useState<string | null>(null);
+  const [resolvedHasSuccessfulCalls, setResolvedHasSuccessfulCalls] = useState<boolean | null>(null);
+  const overviewRevision = useOverviewRevision();
+  const overviewEpoch = `${refreshVersion}:${overviewRevision}`;
   const selectedRange = useMemo(() => preset === "custom" ? customRange : presetRange(preset), [preset, customRange, refreshVersion]);
 
-  const { overview: filteredOverview, busy: rangeBusy } = useOverview(selectedRange, appliedModels, refreshVersion);
-  const { overview: unfilteredOverview, loaded: unfilteredLoaded, busy: unfilteredBusy } = useOverview(null, undefined, refreshVersion);
+  const {
+    overview: filteredOverview,
+    currentEpochLoaded: filteredCurrentLoaded,
+    currentEpochSettled: filteredCurrentSettled,
+    busy: rangeBusy,
+  } = useOverview(selectedRange, appliedModels, refreshVersion);
+  const filteredProvesSuccess = filteredCurrentLoaded && filteredOverview.metrics.successful_calls > 0;
+  useEffect(() => {
+    if (filteredProvesSuccess && confirmedSuccessEpoch !== overviewEpoch) {
+      setConfirmedSuccessEpoch(overviewEpoch);
+    }
+  }, [filteredProvesSuccess, confirmedSuccessEpoch, overviewEpoch]);
+
+  // Only query the full unfiltered history when onboarding is active and the current
+  // overview epoch has settled without proving a persisted successful call.
+  const knownSuccessfulCall = filteredProvesSuccess || confirmedSuccessEpoch === overviewEpoch;
+  const needsUnfilteredOverview = !onboardingDismissed && filteredCurrentSettled && !knownSuccessfulCall;
+  const {
+    overview: unfilteredOverview,
+    currentEpochLoaded: unfilteredCurrentLoaded,
+    busy: unfilteredBusy,
+  } = useOverview(null, undefined, refreshVersion, needsUnfilteredOverview);
   const dailyTokenUsage = filteredOverview.token_usage_series.map((bucket) => ({
     bucketStartMs: bucket.bucket_start_ms,
     inputTokens: bucket.input_tokens,
@@ -129,8 +153,19 @@ export function HomePage() {
   const modelOptions = configuredModelOptions(models, plugins, locale);
   const hasModels = modelOptions.length > 0;
   const takeoverActive = cursorHarness?.integration === "enabled";
-  const hasSuccessfulCalls = unfilteredOverview.metrics.successful_calls > 0;
-  const showOnboarding = !onboardingDismissed && unfilteredLoaded && (!hasModels || !takeoverActive || !hasSuccessfulCalls);
+  const currentEpochHasSuccessfulCalls = knownSuccessfulCall
+    ? true
+    : unfilteredCurrentLoaded
+      ? unfilteredOverview.metrics.successful_calls > 0
+      : null;
+  useEffect(() => {
+    if (currentEpochHasSuccessfulCalls !== null && resolvedHasSuccessfulCalls !== currentEpochHasSuccessfulCalls) {
+      setResolvedHasSuccessfulCalls(currentEpochHasSuccessfulCalls);
+    }
+  }, [currentEpochHasSuccessfulCalls, resolvedHasSuccessfulCalls]);
+  const effectiveHasSuccessfulCalls = currentEpochHasSuccessfulCalls ?? resolvedHasSuccessfulCalls;
+  const hasSuccessfulCalls = effectiveHasSuccessfulCalls === true;
+  const showOnboarding = !onboardingDismissed && effectiveHasSuccessfulCalls !== null && (!hasModels || !takeoverActive || !hasSuccessfulCalls);
 
   const sections: VirtualPageSection[] = [
     ...(showOnboarding ? [{

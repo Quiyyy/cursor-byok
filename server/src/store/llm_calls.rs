@@ -92,6 +92,8 @@ impl Store {
         .bind(call.detailed)
         .execute(&self.pool)
         .await?;
+        drop(_write);
+        self.notify_calls_changed();
         Ok(())
     }
 
@@ -197,13 +199,17 @@ impl Store {
         http_status: u16,
     ) -> Result<()> {
         let _write = self.writes.lock().await;
-        sqlx::query("UPDATE llm_calls SET response_headers_at_ms = ?, ttfb_ms = ?, http_status = ? WHERE call_id = ?")
+        let result = sqlx::query("UPDATE llm_calls SET response_headers_at_ms = ?, ttfb_ms = ?, http_status = ? WHERE call_id = ?")
             .bind(now_ms())
             .bind(elapsed_ms)
             .bind(http_status as i64)
             .bind(call_id)
             .execute(&self.pool)
             .await?;
+        drop(_write);
+        if result.rows_affected() > 0 {
+            self.notify_calls_changed();
+        }
         Ok(())
     }
 
@@ -267,19 +273,23 @@ impl Store {
 
     pub async fn record_llm_first_text(&self, call_id: &str, elapsed_ms: i64) -> Result<()> {
         let _write = self.writes.lock().await;
-        sqlx::query("UPDATE llm_calls SET first_text_at_ms = COALESCE(first_text_at_ms, ?), ttft_ms = COALESCE(ttft_ms, ?) WHERE call_id = ?")
+        let result = sqlx::query("UPDATE llm_calls SET first_text_at_ms = COALESCE(first_text_at_ms, ?), ttft_ms = COALESCE(ttft_ms, ?) WHERE call_id = ?")
             .bind(now_ms())
             .bind(elapsed_ms)
             .bind(call_id)
             .execute(&self.pool)
             .await?;
+        drop(_write);
+        if result.rows_affected() > 0 {
+            self.notify_calls_changed();
+        }
         Ok(())
     }
 
     pub async fn record_llm_usage(&self, call_id: &str, usage: Usage) -> Result<()> {
         let usage_json = serde_json::to_string(&usage)?;
         let _write = self.writes.lock().await;
-        sqlx::query("UPDATE llm_calls SET input_tokens = ?, output_tokens = ?, total_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ?, reasoning_tokens = ?, usage_json = ? WHERE call_id = ?")
+        let result = sqlx::query("UPDATE llm_calls SET input_tokens = ?, output_tokens = ?, total_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ?, reasoning_tokens = ?, usage_json = ? WHERE call_id = ?")
             .bind(as_i64(usage.input_tokens))
             .bind(as_i64(usage.output_tokens))
             .bind(as_i64(usage.total_tokens))
@@ -290,6 +300,10 @@ impl Store {
             .bind(call_id)
             .execute(&self.pool)
             .await?;
+        drop(_write);
+        if result.rows_affected() > 0 {
+            self.notify_calls_changed();
+        }
         Ok(())
     }
 
@@ -303,7 +317,7 @@ impl Store {
         error_message: Option<&str>,
     ) -> Result<()> {
         let _write = self.writes.lock().await;
-        sqlx::query("UPDATE llm_calls SET status = ?, finish_reason = ?, finished_at_ms = ?, duration_ms = ?, error_kind = ?, error_message = ? WHERE call_id = ? AND status = 'running'")
+        let result = sqlx::query("UPDATE llm_calls SET status = ?, finish_reason = ?, finished_at_ms = ?, duration_ms = ?, error_kind = ?, error_message = ? WHERE call_id = ? AND status = 'running'")
             .bind(status)
             .bind(finish_reason)
             .bind(now_ms())
@@ -313,6 +327,10 @@ impl Store {
             .bind(call_id)
             .execute(&self.pool)
             .await?;
+        drop(_write);
+        if result.rows_affected() > 0 {
+            self.notify_calls_changed();
+        }
         Ok(())
     }
 
@@ -709,6 +727,84 @@ mod tests {
             .unwrap();
         assert_eq!(overview.metrics.llm_calls, 1);
         assert_eq!(overview.metrics.successful_calls, 1);
+    }
+
+    #[tokio::test]
+    async fn call_list_mutations_broadcast_monotonic_revisions() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::connect(&format!(
+            "sqlite://{}",
+            directory.path().join("test.db").display()
+        ))
+        .await
+        .unwrap();
+        let mut rx = store.subscribe_calls_changes();
+
+        store
+            .start_llm_call(&NewLlmCall {
+                call_id: "call-1".into(),
+                run_id: "run-1".into(),
+                conversation_id: "conv-1".into(),
+                model_hash: "model-1".into(),
+                provider_type: ProviderType::OpenAiResponses,
+                provider_url: "http://127.0.0.1:1/v1".into(),
+                request_type: ProviderType::OpenAiResponses,
+                request_url: "http://127.0.0.1:1/v1/responses".into(),
+                model_id: "gpt-test".into(),
+                display_name: "GPT Test".into(),
+                reasoning_effort: None,
+                fast: false,
+                message_count: 1,
+                tool_count: 0,
+                detailed: false,
+            })
+            .await
+            .unwrap();
+        let r1 = rx.try_recv().unwrap();
+
+        store
+            .record_llm_response_headers("call-1", 12, 200)
+            .await
+            .unwrap();
+        let r2 = rx.try_recv().unwrap();
+        assert!(r2 > r1);
+
+        store.record_llm_first_text("call-1", 20).await.unwrap();
+        let r3 = rx.try_recv().unwrap();
+        assert!(r3 > r2);
+
+        store
+            .record_llm_usage(
+                "call-1",
+                Usage {
+                    input_tokens: Some(10),
+                    output_tokens: Some(5),
+                    total_tokens: Some(15),
+                    ..Usage::default()
+                },
+            )
+            .await
+            .unwrap();
+        let r4 = rx.try_recv().unwrap();
+        assert!(r4 > r3);
+
+        store
+            .finish_llm_call("call-1", "completed", Some("stop"), 35, None, None)
+            .await
+            .unwrap();
+        let r5 = rx.try_recv().unwrap();
+        assert!(r5 > r4);
+
+        // Finishing an already-finished call is a no-op and must not emit a duplicate notification.
+        store
+            .finish_llm_call("call-1", "completed", Some("stop"), 40, None, None)
+            .await
+            .unwrap();
+        assert!(rx.try_recv().is_err());
+
+        store.clear_all_statistics_storage().await.unwrap();
+        let r6 = rx.try_recv().unwrap();
+        assert!(r6 > r5);
     }
 
     #[tokio::test]

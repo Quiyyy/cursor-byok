@@ -531,7 +531,8 @@ export const api = {
   cancelCursorUpdateCheck: () => request<CursorUpdateStatus>("/cursor-update/cancel", { method: "POST" }),
   installCursorUpdate: (candidate_id: string) => request<CursorUpdateStatus>("/cursor-update/install", { method: "POST", body: JSON.stringify({ candidate_id }) }),
   recoverCursorUpdate: () => request<CursorUpdateStatus>("/cursor-update/recover", { method: "POST" }),
-  calls: () => request<LlmCall[]>("/llm-calls?limit=200"),
+  calls: (signal?: AbortSignal) => request<LlmCall[]>("/llm-calls?limit=200", { signal }),
+  callsEventsUrl: () => `${API_ROOT}/llm-calls/events`,
   call: (id: string) => request<CallDetail>(`/llm-calls/${encodeURIComponent(id)}`),
   openCallDetails: async (id: string) => {
     const url = new URL(window.location.href);

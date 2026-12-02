@@ -175,3 +175,158 @@ test("settings refresh recovers model choices without querying takeover", async 
     await server.close();
   }
 });
+
+test("callsStore coalesces concurrent refreshes in single-flight without discarding intermediate results", async () => {
+  const originals = Object.fromEntries(["fetch", "window", "t"].map(key => [key, globalThis[key]]));
+  const timers = new Set();
+  globalThis.window = {
+    location: { protocol: "http:", hostname: "127.0.0.1" },
+    setTimeout: (callback, delay) => { const timer = setTimeout(callback, delay); timers.add(timer); return timer; },
+    clearTimeout,
+  };
+  globalThis.t = text => text;
+  const queue = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let startedFetches = 0;
+  globalThis.fetch = async () => {
+    const entry = queue.shift();
+    assert(entry, "unexpected extra fetch call");
+    startedFetches += 1;
+    inFlight += 1;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    try {
+      return await entry.promise;
+    } finally {
+      inFlight -= 1;
+    }
+  };
+  const enqueue = () => {
+    const deferred = Promise.withResolvers();
+    queue.push(deferred);
+    return deferred;
+  };
+  const server = await createServer({ root: fileURLToPath(new URL("../", import.meta.url)), configFile: false, server: { middlewareMode: true, watch: null }, appType: "custom" });
+  try {
+    const { callsStore } = await server.ssrLoadModule("/src/features/calls/state.ts");
+
+    // High-frequency triggers while request #1 is slow must stay single-flight,
+    // apply #1's result immediately instead of discarding it, and run one follow-up fetch.
+    const batch1 = enqueue();
+    const batch2 = enqueue();
+    const batch3 = enqueue();
+    const p1 = callsStore.refreshCalls();
+    const p2 = callsStore.refreshCalls();
+    const p3 = callsStore.refreshCalls();
+    const p4 = callsStore.refreshCalls();
+    assert.equal(p2, p1);
+    assert.equal(p3, p1);
+    assert.equal(p4, p1);
+    assert.equal(startedFetches, 1);
+    assert.equal(maxInFlight, 1);
+
+    batch1.resolve(Response.json([{ call_id: "batch-1", status: "running" }]));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.deepEqual(callsStore.getSnapshot().calls.map(call => call.call_id), ["batch-1"]);
+    assert.equal(callsStore.getSnapshot().error, null);
+    assert.equal(startedFetches, 2);
+    assert.equal(maxInFlight, 1);
+
+    // Another trigger arriving while #2 is in flight queues #3 without overlapping.
+    const p5 = callsStore.refreshCalls();
+    assert.equal(p5, p1);
+    assert.equal(startedFetches, 2);
+
+    batch2.resolve(Response.json([{ call_id: "batch-2", status: "completed" }]));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.deepEqual(callsStore.getSnapshot().calls.map(call => call.call_id), ["batch-2"]);
+    assert.equal(startedFetches, 3);
+    assert.equal(maxInFlight, 1);
+
+    batch3.resolve(Response.json([{ call_id: "batch-3", status: "completed" }]));
+    await p1;
+    assert.deepEqual(callsStore.getSnapshot().calls.map(call => call.call_id), ["batch-3"]);
+    assert.equal(callsStore.getSnapshot().error, null);
+    assert.equal(startedFetches, 3);
+    assert.equal(maxInFlight, 1);
+
+    // Queued follow-up recovers cleanly from an error without losing sequential ordering.
+    const failedFirst = enqueue();
+    const recoveredSecond = enqueue();
+    const recovery = callsStore.refreshCalls();
+    callsStore.refreshCalls();
+    failedFirst.resolve(Response.json({ message: "Temporary failure" }, { status: 503 }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(callsStore.getSnapshot().error, "Temporary failure");
+    assert.deepEqual(callsStore.getSnapshot().calls.map(call => call.call_id), ["batch-3"]);
+    recoveredSecond.resolve(Response.json([{ call_id: "recovered", status: "completed" }]));
+    await recovery;
+    assert.equal(callsStore.getSnapshot().error, null);
+    assert.deepEqual(callsStore.getSnapshot().calls.map(call => call.call_id), ["recovered"]);
+    assert.equal(maxInFlight, 1);
+  } finally {
+    timers.forEach(clearTimeout);
+    Object.assign(globalThis, originals);
+    await server.close();
+  }
+});
+
+test("callsStore aborts a hung refresh on timeout, preserves existing calls, and recovers on retry", async () => {
+  const originals = Object.fromEntries(["fetch", "window", "t"].map(key => [key, globalThis[key]]));
+  const timers = new Set();
+  globalThis.window = {
+    location: { protocol: "http:", hostname: "127.0.0.1" },
+    setTimeout: (callback, delay) => { const timer = setTimeout(callback, delay); timers.add(timer); return timer; },
+    clearTimeout,
+  };
+  globalThis.t = text => text;
+  let fetchCount = 0;
+  let hungSignal = null;
+  globalThis.fetch = async (_url, options = {}) => {
+    fetchCount += 1;
+    if (fetchCount === 1) {
+      return Response.json([{ call_id: "existing-1", status: "completed" }]);
+    }
+    if (fetchCount === 2) {
+      hungSignal = options.signal ?? null;
+      return new Promise((_resolve, reject) => {
+        options.signal?.addEventListener("abort", () => {
+          reject(new DOMException("Aborted", "AbortError"));
+        }, { once: true });
+      });
+    }
+    return Response.json([
+      { call_id: "recovered-2", status: "completed" },
+      { call_id: "existing-1", status: "completed" },
+    ]);
+  };
+  const server = await createServer({ root: fileURLToPath(new URL("../", import.meta.url)), configFile: false, server: { middlewareMode: true, watch: null }, appType: "custom" });
+  try {
+    const { callsStore } = await server.ssrLoadModule("/src/features/calls/state.ts");
+
+    // 1. Initial refresh populates existing calls.
+    await callsStore.refreshCalls({ timeoutMs: 200 });
+    assert.deepEqual(callsStore.getSnapshot().calls.map(call => call.call_id), ["existing-1"]);
+    assert.equal(callsStore.getSnapshot().error, null);
+
+    // 2. Second refresh hangs past timeout; another queued trigger must not hot-loop.
+    const hung = callsStore.refreshCalls({ timeoutMs: 40 });
+    callsStore.refreshCalls({ timeoutMs: 40 });
+    await hung;
+    assert(hungSignal, "expected AbortSignal to be passed to fetch");
+    assert.equal(hungSignal.aborted, true);
+    assert.equal(fetchCount, 2);
+    assert.deepEqual(callsStore.getSnapshot().calls.map(call => call.call_id), ["existing-1"]);
+    assert.equal(callsStore.getSnapshot().error, "刷新调用记录超时");
+
+    // 3. Subsequent refresh runs cleanly after the lock was released and clears the error.
+    await callsStore.refreshCalls({ timeoutMs: 200 });
+    assert.equal(fetchCount, 3);
+    assert.equal(callsStore.getSnapshot().error, null);
+    assert.deepEqual(callsStore.getSnapshot().calls.map(call => call.call_id), ["recovered-2", "existing-1"]);
+  } finally {
+    timers.forEach(clearTimeout);
+    Object.assign(globalThis, originals);
+    await server.close();
+  }
+});

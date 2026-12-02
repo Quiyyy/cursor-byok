@@ -1,19 +1,31 @@
 //! Initializes and configures SQLite storage.
-use std::{str::FromStr, time::Duration};
+use std::{
+    str::FromStr,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
 use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
     Connection, SqlitePool,
 };
+use tokio::sync::broadcast;
 
 use crate::Result;
 
 use super::{migrations, writer::WriteCoordinator};
 
+const CALLS_CHANGE_CHANNEL_CAPACITY: usize = 64;
+
 #[derive(Clone)]
 pub struct Store {
     pub(crate) pool: SqlitePool,
     pub(crate) writes: WriteCoordinator,
+    calls_revision: Arc<AtomicU64>,
+    calls_changes: broadcast::Sender<u64>,
 }
 
 impl Store {
@@ -41,14 +53,26 @@ impl Store {
             .connect_with(options)
             .await?;
         migrations::run(&pool, &database_path).await?;
+        let (calls_changes, _) = broadcast::channel(CALLS_CHANGE_CHANNEL_CAPACITY);
         Ok(Self {
             pool,
             writes: WriteCoordinator::default(),
+            calls_revision: Arc::new(AtomicU64::new(0)),
+            calls_changes,
         })
     }
 
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
+    }
+
+    pub(crate) fn notify_calls_changed(&self) {
+        let revision = self.calls_revision.fetch_add(1, Ordering::Relaxed) + 1;
+        let _ = self.calls_changes.send(revision);
+    }
+
+    pub fn subscribe_calls_changes(&self) -> broadcast::Receiver<u64> {
+        self.calls_changes.subscribe()
     }
 }
 
