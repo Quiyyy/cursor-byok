@@ -279,6 +279,7 @@ export async function streamOpenAiChat(
         ) {
           output.emit(event);
         }
+        await output.flush?.();
       }
     }
     const finishReason = text(choice.finish_reason);
@@ -299,6 +300,7 @@ export async function streamOpenAiChat(
       }
     }
     output.emit({ type: "tool-call-end", index });
+    await output.flush?.();
   }
   if (finalUsage !== null) output.emit(finalUsage);
   if (reasoning) {

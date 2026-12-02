@@ -301,11 +301,12 @@ export async function streamOpenAiResponses(
       streamedText = finalText;
     }
   };
-  const endStartedTools = () => {
+  const endStartedTools = async () => {
     for (const [index, tool] of tools) {
       if (tool.started && !tool.ended) {
         tool.ended = true;
         output.emit({ type: "tool-call-end", index });
+        await output.flush?.();
       }
     }
   };
@@ -418,7 +419,7 @@ export async function streamOpenAiResponses(
         if (usage !== undefined) output.emit(usageEvent(usage));
         closeThinking();
         closeText();
-        endStartedTools();
+        await endStartedTools();
         for (const tool of tools.values()) {
           if (!tool.started) {
             throw new Error("OpenAI Responses completed with incomplete tool metadata");
@@ -433,7 +434,7 @@ export async function streamOpenAiResponses(
         if (call.requireCompleted) throw new Error("OpenAI Responses did not complete");
         closeThinking();
         closeText();
-        endStartedTools();
+        await endStartedTools();
         terminal = true;
         output.emit({ type: "done", reason: "length" });
         break;

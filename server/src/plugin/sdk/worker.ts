@@ -29,6 +29,14 @@ function hostCall(requestId: string, method: string, params: unknown): Promise<u
   });
 }
 
+async function maybeBackpressure(requestId: string, force = false): Promise<void> {
+  const emitted = emittedSinceCheck.get(requestId) ?? 0;
+  if (emitted === 0) return;
+  if (!force && emitted < BACKPRESSURE_CHECK_INTERVAL) return;
+  emittedSinceCheck.set(requestId, 0);
+  await hostCall(requestId, "network.stream.backpressure", {});
+}
+
 async function* streamLines(requestId: string, streamId: string): AsyncGenerator<string> {
   try {
     for (;;) {
@@ -49,7 +57,11 @@ async function* streamLines(requestId: string, streamId: string): AsyncGenerator
           }
         }
       }
-      if (chunk.done) return;
+      if (chunk.done) {
+        // 流结束进入收尾事件爆发前,若本批次已有未检查事件则先对齐宿主高水位。
+        await maybeBackpressure(requestId, true);
+        return;
+      }
     }
   } finally {
     void hostCall(requestId, "network.stream.close", { streamId }).catch(() => undefined);
@@ -110,6 +122,7 @@ async function dispatch(message: { id: string; method: string; params?: JsonValu
             emittedSinceCheck.set(message.id, (emittedSinceCheck.get(message.id) ?? 0) + 1);
             void send({ type: "event", id: message.id, event });
           },
+          flush: () => maybeBackpressure(message.id),
         };
         result = await provider(params.providerId).invoke(
           {

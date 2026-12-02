@@ -341,8 +341,8 @@ impl Store {
         .fetch_optional(&self.pool)
         .await?;
         row.map(|row| {
-            let headers_json: String = row.try_get("headers_json")?;
-            let body_json: String = row.try_get("body_json")?;
+            let headers_json: &str = row.try_get("headers_json")?;
+            let body_json: &str = row.try_get("body_json")?;
             Ok(LlmCallRequest {
                 headers: parse_json_or_string(headers_json),
                 body: parse_json_or_string(body_json),
@@ -605,8 +605,8 @@ impl<'de> Deserialize<'de> for RawRequestMetadata {
     }
 }
 
-fn parse_json_or_string(raw: String) -> serde_json::Value {
-    serde_json::from_str(&raw).unwrap_or(serde_json::Value::String(raw))
+fn parse_json_or_string(raw: &str) -> serde_json::Value {
+    serde_json::from_str(raw).unwrap_or_else(|_| serde_json::Value::String(raw.to_owned()))
 }
 
 fn as_i64(value: Option<u64>) -> Option<i64> {
