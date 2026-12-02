@@ -1,4 +1,4 @@
-//! Runs one long-lived, sandboxed Deno process per active plugin.
+//! Runs one on-demand, sandboxed Deno process per active plugin.
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -14,7 +14,7 @@ use serde::Serialize;
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
     process::{Child, ChildStdin},
-    sync::{mpsc, oneshot, Mutex, Notify},
+    sync::{mpsc, oneshot, watch, Mutex, Notify},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -26,6 +26,7 @@ use super::{
 use crate::{network::NetworkClients, provider::CallRecorder, Error, Result};
 
 const INVOCATION_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const WORKER_IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const MAX_NETWORK_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_STREAM_BYTES: u64 = 256 * 1024 * 1024;
 const PLUGIN_EVENT_CHANNEL_CAPACITY: usize = 512;
@@ -89,11 +90,31 @@ struct PluginWorkerInner {
     network_hosts: Arc<HashSet<String>>,
     clients: NetworkClients,
     process: Mutex<Option<WorkerProcess>>,
+    active_uses: watch::Sender<usize>,
+}
+
+/// Holds a plugin across a call or a multi-step host operation such as OAuth.
+pub(super) struct WorkerLease(watch::Sender<usize>);
+
+impl Drop for WorkerLease {
+    fn drop(&mut self) {
+        self.0.send_if_modified(|uses| {
+            *uses -= 1;
+            *uses == 0
+        });
+    }
 }
 
 struct WorkerProcess {
     child: Child,
     session: Arc<WorkerSession>,
+}
+
+impl WorkerProcess {
+    async fn stop(mut self) {
+        let _ = self.child.kill().await;
+        fail_pending(&self.session, "plugin worker stopped").await;
+    }
 }
 
 /// 单次 Deno 子进程实例独占的运行时状态;重启后新旧进程互不干扰。
@@ -207,27 +228,51 @@ impl PluginWorker {
         loader: PluginDefinitionLoader,
         clients: NetworkClients,
     ) -> Self {
+        Self::with_idle_timeout(plugin, executable, loader, clients, WORKER_IDLE_TIMEOUT)
+    }
+
+    pub(super) fn with_idle_timeout(
+        plugin: &PluginEntry,
+        executable: PathBuf,
+        loader: PluginDefinitionLoader,
+        clients: NetworkClients,
+        idle_timeout: Duration,
+    ) -> Self {
         let plugin_id = plugin.manifest.id.clone();
-        Self {
-            inner: Arc::new(PluginWorkerInner {
-                plugin_id,
-                executable,
-                directory: plugin.directory.clone(),
-                entry: plugin.entry.clone(),
-                loader,
-                network_hosts: Arc::new(
-                    plugin
-                        .manifest
-                        .permissions
-                        .network
-                        .iter()
-                        .map(|host| host.to_ascii_lowercase())
-                        .collect(),
-                ),
-                clients,
-                process: Mutex::new(None),
-            }),
-        }
+        let (active_uses, changes) = watch::channel(0);
+        let inner = Arc::new(PluginWorkerInner {
+            plugin_id,
+            executable,
+            directory: plugin.directory.clone(),
+            entry: plugin.entry.clone(),
+            loader,
+            network_hosts: Arc::new(
+                plugin
+                    .manifest
+                    .permissions
+                    .network
+                    .iter()
+                    .map(|host| host.to_ascii_lowercase())
+                    .collect(),
+            ),
+            clients,
+            process: Mutex::new(None),
+            active_uses,
+        });
+        tokio::spawn(reap_idle_worker(
+            Arc::downgrade(&inner),
+            changes,
+            idle_timeout,
+        ));
+        Self { inner }
+    }
+
+    pub(super) fn keep_alive(&self) -> WorkerLease {
+        self.inner.active_uses.send_if_modified(|uses| {
+            *uses += 1;
+            *uses == 1
+        });
+        WorkerLease(self.inner.active_uses.clone())
     }
 
     /// 一元调用:忽略事件,等待最终结果,受统一超时约束。
@@ -270,6 +315,7 @@ impl PluginWorker {
         cancellation: CancellationToken,
         recorder: Option<CallRecorder>,
     ) -> Result<WorkerStream> {
+        let lease = self.keep_alive();
         let id = uuid::Uuid::new_v4().to_string();
         let payload = encode_message(&HostMessage::Request {
             id: &id,
@@ -311,6 +357,7 @@ impl PluginWorker {
         let request_id = id.clone();
         let watcher_cancellation = request_cancellation.clone();
         tokio::spawn(async move {
+            let _lease = lease;
             watcher_cancellation.cancelled().await;
             let pending = session.pending.lock().await.remove(&request_id);
             if let Some(stream) = pending {
@@ -331,10 +378,14 @@ impl PluginWorker {
 
     pub async fn stop(&self) {
         let process = self.inner.process.lock().await.take();
-        if let Some(mut process) = process {
-            let _ = process.child.kill().await;
-            fail_pending(&process.session, "plugin worker stopped").await;
+        if let Some(process) = process {
+            process.stop().await;
         }
+    }
+
+    #[cfg(test)]
+    pub(super) async fn process_id(&self) -> Option<u32> {
+        self.inner.process.lock().await.as_ref()?.child.id()
     }
 
     async fn session(&self) -> Result<Arc<WorkerSession>> {
@@ -419,6 +470,40 @@ impl PluginWorker {
         spawn_stdout_reader(self.inner.plugin_id.clone(), stdout, session.clone());
         spawn_stderr_reader(self.inner.plugin_id.clone(), stderr);
         Ok(WorkerProcess { child, session })
+    }
+}
+
+async fn reap_idle_worker(
+    worker: std::sync::Weak<PluginWorkerInner>,
+    mut uses: watch::Receiver<usize>,
+    idle_timeout: Duration,
+) {
+    while uses.wait_for(|&count| count == 0).await.is_ok() {
+        match tokio::time::timeout(idle_timeout, uses.changed()).await {
+            Ok(Ok(())) => continue,
+            Ok(Err(_)) => return,
+            Err(_) => {}
+        }
+        let Some(inner) = worker.upgrade() else {
+            return;
+        };
+        let process = {
+            let mut slot = inner.process.lock().await;
+            // A new caller takes its lease before acquiring this same process lock.
+            // A completed acquire/release also invalidates the old idle deadline.
+            if uses.has_changed().unwrap_or(true) {
+                continue;
+            }
+            slot.take()
+        };
+        drop(inner);
+        if let Some(process) = process {
+            process.stop().await;
+        }
+        // Dormant plugins have no timer until the next use.
+        if uses.changed().await.is_err() {
+            return;
+        }
     }
 }
 

@@ -2,6 +2,7 @@ use super::*;
 use crate::store::Store;
 mod account_recovery;
 mod authorization;
+mod idle;
 mod siwc;
 mod streaming;
 #[test]
@@ -399,6 +400,9 @@ async fn concurrent_requests_refresh_once_and_observe_committed_tokens() {
 #[ignore = "requires DENO_TEST_EXECUTABLE"]
 async fn cancelled_model_request_still_commits_rotated_credentials() {
     let (_root, registry, entry, executable, record) = fixture().await;
+    // The test exchange takes 150 ms, longer than this worker's idle deadline.
+    let worker =
+        idle::install_worker(&registry, &entry, &executable, Duration::from_millis(40)).await;
     let key = format!("dev.refresh/account/{}", record.id);
     let copy = registry.clone();
     let task = tokio::spawn(async move {
@@ -438,6 +442,25 @@ async fn cancelled_model_request_still_commits_rotated_credentials() {
     })
     .await
     .unwrap();
+    idle::wait_for_exit(&worker).await;
+    let stored = registry
+        .select_resource("dev.refresh", "account")
+        .await
+        .unwrap();
+    let result = worker
+        .invoke(
+            "resource.prepare",
+            serde_json::json!({
+                "resourceType":"account", "resource": stored.snapshot("account")
+            }),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        result.is_null(),
+        "the restarted plugin must accept the saved token without another exchange"
+    );
     stop_workers(&registry).await;
 }
 
@@ -446,6 +469,8 @@ async fn cancelled_model_request_still_commits_rotated_credentials() {
 #[ignore = "requires DENO_TEST_EXECUTABLE"]
 async fn failed_disk_write_retries_saved_rotation_without_reusing_old_token() {
     let (root, registry, entry, executable, record) = fixture().await;
+    let worker =
+        idle::install_worker(&registry, &entry, &executable, Duration::from_millis(40)).await;
     let path = root.path().join("data/dev.refresh/resources-account.json");
     let original = std::fs::metadata(&path).unwrap().permissions();
     let mut readonly = original.clone();
@@ -457,6 +482,19 @@ async fn failed_disk_write_retries_saved_rotation_without_reusing_old_token() {
     std::fs::set_permissions(&path, original).unwrap();
     assert!(result.is_err());
     assert_eq!(registry.inner.pending_preparations.lock().await.len(), 1);
+    idle::wait_for_exit(&worker).await;
+    // The exchanged refresh token is single-use, including across worker restarts.
+    std::fs::write(
+        &entry.entry,
+        r#"import {defineProviderPlugin} from "cursor-byok:plugin";
+        defineProviderPlugin({providers: [], resources: [{type: "account",
+          prepare(resource) {
+            if (resource.privateData.refreshToken !== "rotated-1") throw Error("token already exchanged");
+            return null;
+          }
+        }]});"#,
+    )
+    .unwrap();
     let prepared = registry
         .prepare_resource(&entry, &executable, "account", record, None)
         .await

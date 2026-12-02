@@ -73,6 +73,34 @@ async fn callback(
 
 #[tokio::test]
 #[ignore = "requires DENO_TEST_EXECUTABLE"]
+async fn idle_worker_waits_for_browser_consent_and_releases_after_completion_or_cancel() {
+    let (_root, registry) = registration_fixture().await;
+    let entry = registry.inner.entries.read().await.as_ref().unwrap()[0].clone();
+    let idle_time = Duration::from_millis(100);
+    let worker = idle::install_worker(
+        &registry,
+        &entry,
+        &registry.executable().unwrap(),
+        idle_time,
+    )
+    .await;
+    let begin = || registry.oauth_begin("dev.refresh", "account", "browser", None);
+    let first = begin().await.unwrap();
+    let pid = worker.process_id().await.unwrap();
+    tokio::time::sleep(idle_time * 3).await;
+    assert_eq!(worker.process_id().await, Some(pid));
+    assert!(matches!(
+        callback(&registry, &first, "accepted").await,
+        OAuthPollResponse::Completed { .. }
+    ));
+    idle::wait_for_exit(&worker).await;
+    let second = begin().await.unwrap();
+    registry.oauth_cancel(&second.session_id).await;
+    idle::wait_for_exit(&worker).await;
+}
+
+#[tokio::test]
+#[ignore = "requires DENO_TEST_EXECUTABLE"]
 async fn registration_survives_failed_exchange_and_reconnect_selects_only_the_authorized_account() {
     let (_root, registry) = registration_fixture().await;
     let first = registry

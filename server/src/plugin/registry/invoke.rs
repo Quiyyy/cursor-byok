@@ -33,6 +33,8 @@ impl PluginRegistry {
                 .into_iter()
                 .find(|model| model.id == upstream_id)
                 .ok_or_else(|| Error::RunNotFound(format!("plugin model {model_id}")))?;
+            let worker = registry.worker(&entry, &executable).await;
+            let _lease = worker.keep_alive();
             let mut resource = match &provider.resource_type {
                 Some(resource_type) => {
                     let record = registry.select_resource(&plugin_id, resource_type).await?;
@@ -43,7 +45,6 @@ impl PluginRegistry {
             stored.restrict_service_tiers(resource.as_ref().map(|(_, r)| r.id.as_str()));
             let model_snapshot = stored.snapshot();
             let request = wire::llm_request(&invocation)?;
-            let worker = registry.worker(&entry, &executable).await;
             yield ModelEvent::Start { model_call_id: invocation.call_id.clone() };
             for attempt in 0..2 {
                 if cancellation.is_cancelled() { Err(Error::Cancelled)?; }

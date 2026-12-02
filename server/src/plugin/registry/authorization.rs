@@ -33,6 +33,7 @@ impl PluginRegistry {
                 || session.method_id != method_id
         });
         let worker = self.worker(&entry, &executable).await;
+        let worker_lease = worker.keep_alive();
         let session_id = uuid::Uuid::new_v4().to_string();
 
         let (
@@ -137,6 +138,7 @@ impl PluginRegistry {
         self.inner.oauth_sessions.lock().await.insert(
             session_id.clone(),
             OAuthSession {
+                _worker_lease: worker_lease,
                 target_resource_id: resource_id.map(str::to_owned),
                 plugin_id: plugin_id.to_owned(),
                 resource_type: resource_type.to_owned(),
