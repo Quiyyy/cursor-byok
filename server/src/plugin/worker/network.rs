@@ -1,8 +1,7 @@
 //! Host network permissions, request recording and streamed responses.
 use super::*;
-fn recorded_network_request(
-    params: &serde_json::Value,
-) -> Result<(serde_json::Value, serde_json::Value)> {
+
+fn recorded_network_headers(params: &serde_json::Value) -> Result<serde_json::Value> {
     let mut recorded_headers = serde_json::Map::new();
     if let Some(headers) = params.get("headers").and_then(serde_json::Value::as_object) {
         for (name, value) in headers {
@@ -14,12 +13,50 @@ fn recorded_network_request(
             }
         }
     }
-    let body = params
-        .get("body")
-        .and_then(serde_json::Value::as_str)
-        .map(|body| serde_json::from_str(body).unwrap_or_else(|_| body.into()))
-        .unwrap_or(serde_json::Value::Null);
-    Ok((serde_json::Value::Object(recorded_headers), body))
+    Ok(serde_json::Value::Object(recorded_headers))
+}
+
+async fn wait_for_event_capacity(
+    events: &mpsc::Sender<serde_json::Value>,
+    space_available: &Notify,
+    cancellation: &CancellationToken,
+) -> Result<()> {
+    let min_available = STREAM_BACKPRESSURE_MIN_AVAILABLE
+        .min(events.max_capacity())
+        .max(1);
+    loop {
+        // Register before inspecting capacity so a concurrent consumer recv()
+        // cannot wake between the capacity check and awaiting notification.
+        let notified = space_available.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+
+        if cancellation.is_cancelled() || events.is_closed() {
+            return Err(Error::Cancelled);
+        }
+        if events.capacity() >= min_available {
+            return Ok(());
+        }
+
+        tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => return Err(Error::Cancelled),
+            _ = events.closed() => return Err(Error::Cancelled),
+            _ = notified => {}
+        }
+    }
+}
+
+async fn send_stream_item(
+    sender: &mpsc::Sender<Result<String>>,
+    cancellation: &CancellationToken,
+    item: Result<String>,
+) -> bool {
+    tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => false,
+        sent = sender.send(item) => sent.is_ok(),
+    }
 }
 
 impl HostContext {
@@ -32,7 +69,8 @@ impl HostContext {
         match method {
             "network.fetch" => self.fetch(request_id, params).await,
             "network.stream.open" => self.stream_open(request_id, params).await,
-            "network.stream.read" => self.stream_read(params).await,
+            "network.stream.read" => self.stream_read(request_id, params).await,
+            "network.stream.backpressure" => self.stream_backpressure(request_id).await,
             "network.stream.close" => {
                 self.streams
                     .lock()
@@ -49,13 +87,13 @@ impl HostContext {
     async fn request(
         &self,
         request_id: &str,
-        params: &serde_json::Value,
+        mut params: serde_json::Value,
     ) -> Result<(
         reqwest::RequestBuilder,
         CancellationToken,
         Option<CallRecorder>,
     )> {
-        let raw_url = required_string(params, "url")?;
+        let raw_url = required_string(&params, "url")?;
         let url = url::Url::parse(raw_url)
             .map_err(|error| Error::Config(format!("invalid plugin network URL: {error}")))?;
         if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
@@ -89,9 +127,13 @@ impl HostContext {
                 request = request.header(name, value);
             }
         }
-        if let Some(body) = params.get("body").and_then(serde_json::Value::as_str) {
-            request = request.body(body.to_owned());
-        }
+        let body = params
+            .as_object_mut()
+            .and_then(|object| object.remove("body"))
+            .and_then(|value| match value {
+                serde_json::Value::String(body) => Some(body),
+                _ => None,
+            });
         let invocation = self.invocations.lock().await.get(request_id).cloned();
         let cancellation = invocation
             .as_ref()
@@ -99,8 +141,15 @@ impl HostContext {
             .unwrap_or_default();
         let recorder = invocation.and_then(|state| state.claim_recorder());
         if let Some(recorder) = &recorder {
-            let (headers, body) = recorded_network_request(params)?;
-            recorder.request(headers, &body).await?;
+            let headers = if recorder.detailed() {
+                recorded_network_headers(&params)?
+            } else {
+                serde_json::Value::Null
+            };
+            recorder.request_raw(headers, body.as_deref()).await?;
+        }
+        if let Some(body) = body {
+            request = request.body(body);
         }
         Ok((request, cancellation, recorder))
     }
@@ -110,7 +159,7 @@ impl HostContext {
         request_id: &str,
         params: serde_json::Value,
     ) -> Result<serde_json::Value> {
-        let (request, cancellation, recorder) = self.request(request_id, &params).await?;
+        let (request, cancellation, recorder) = self.request(request_id, params).await?;
         let request = request.timeout(Duration::from_secs(60));
         let response = tokio::select! {
             _ = cancellation.cancelled() => return Err(Error::Cancelled),
@@ -152,7 +201,7 @@ impl HostContext {
         request_id: &str,
         params: serde_json::Value,
     ) -> Result<serde_json::Value> {
-        let (request, cancellation, recorder) = self.request(request_id, &params).await?;
+        let (request, cancellation, recorder) = self.request(request_id, params).await?;
         let response = tokio::select! {
             _ = cancellation.cancelled() => return Err(Error::Cancelled),
             response = request.send() => response?,
@@ -171,7 +220,7 @@ impl HostContext {
             loop {
                 let chunk = tokio::select! {
                     _ = cancellation.cancelled() => {
-                        let _ = sender.send(Err(Error::Cancelled)).await;
+                        let _ = sender.try_send(Err(Error::Cancelled));
                         return;
                     }
                     chunk = body.next() => chunk,
@@ -180,22 +229,26 @@ impl HostContext {
                 let chunk = match chunk {
                     Ok(chunk) => chunk,
                     Err(error) => {
-                        let _ = sender.send(Err(Error::from(error))).await;
+                        let _ =
+                            send_stream_item(&sender, &cancellation, Err(Error::from(error))).await;
                         return;
                     }
                 };
                 total += chunk.len() as u64;
                 if total > MAX_STREAM_BYTES {
-                    let _ = sender
-                        .send(Err(Error::Provider(
+                    let _ = send_stream_item(
+                        &sender,
+                        &cancellation,
+                        Err(Error::Provider(
                             "plugin network stream is larger than allowed".into(),
-                        )))
-                        .await;
+                        )),
+                    )
+                    .await;
                     return;
                 }
                 if let Some(recorder) = &recorder {
                     if let Err(error) = recorder.response_chunk(&chunk).await {
-                        let _ = sender.send(Err(error)).await;
+                        let _ = send_stream_item(&sender, &cancellation, Err(error)).await;
                         return;
                     }
                 }
@@ -206,19 +259,15 @@ impl HostContext {
                     if line.last() == Some(&b'\r') {
                         line.pop();
                     }
-                    if sender
-                        .send(Ok(String::from_utf8_lossy(&line).into_owned()))
-                        .await
-                        .is_err()
-                    {
+                    let line = String::from_utf8_lossy(&line).into_owned();
+                    if !send_stream_item(&sender, &cancellation, Ok(line)).await {
                         return;
                     }
                 }
             }
             if !buffered.is_empty() {
-                let _ = sender
-                    .send(Ok(String::from_utf8_lossy(&buffered).into_owned()))
-                    .await;
+                let line = String::from_utf8_lossy(&buffered).into_owned();
+                let _ = send_stream_item(&sender, &cancellation, Ok(line)).await;
             }
         });
         let stream_id = uuid::Uuid::new_v4().to_string();
@@ -233,7 +282,23 @@ impl HostContext {
         }))
     }
 
-    async fn stream_read(&self, params: serde_json::Value) -> Result<serde_json::Value> {
+    async fn stream_backpressure(&self, request_id: &str) -> Result<serde_json::Value> {
+        let invocation = self.invocations.lock().await.get(request_id).cloned();
+        let Some(state) = invocation else {
+            return Err(Error::Cancelled);
+        };
+        let Some(events) = state.events.upgrade() else {
+            return Err(Error::Cancelled);
+        };
+        wait_for_event_capacity(&events, &state.space_available, &state.cancellation).await?;
+        Ok(serde_json::Value::Null)
+    }
+
+    async fn stream_read(
+        &self,
+        request_id: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value> {
         let stream_id = required_string(&params, "streamId")?;
         let lines_handle = self
             .streams
@@ -242,9 +307,39 @@ impl HostContext {
             .get(stream_id)
             .cloned()
             .ok_or_else(|| Error::Protocol(format!("unknown plugin stream: {stream_id}")))?;
+        let invocation = self.invocations.lock().await.get(request_id).cloned();
+        let cancellation = match invocation {
+            Some(state) => {
+                let Some(events) = state.events.upgrade() else {
+                    self.streams.lock().await.remove(stream_id);
+                    return Err(Error::Cancelled);
+                };
+                if let Err(error) =
+                    wait_for_event_capacity(&events, &state.space_available, &state.cancellation)
+                        .await
+                {
+                    self.streams.lock().await.remove(stream_id);
+                    return Err(error);
+                }
+                state.cancellation.clone()
+            }
+            None => {
+                self.streams.lock().await.remove(stream_id);
+                return Err(Error::Cancelled);
+            }
+        };
         let mut receiver = lines_handle.lock().await;
         let mut lines = Vec::new();
-        match receiver.recv().await {
+        let first = tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => {
+                drop(receiver);
+                self.streams.lock().await.remove(stream_id);
+                return Err(Error::Cancelled);
+            }
+            item = receiver.recv() => item,
+        };
+        match first {
             Some(Ok(line)) => lines.push(line),
             Some(Err(error)) => {
                 drop(receiver);
@@ -257,8 +352,9 @@ impl HostContext {
                 return Ok(serde_json::json!({ "lines": [], "done": true }));
             }
         }
-        // 把已就绪的行一并带走,减少往返。
-        while lines.len() < 256 {
+        // 把已就绪的行一并带走,减少往返;Worker 侧按实际发出事件数通过
+        // network.stream.backpressure 施加行间反压。
+        while lines.len() < MAX_STREAM_READ_LINES {
             match receiver.try_recv() {
                 Ok(Ok(line)) => lines.push(line),
                 Ok(Err(error)) => {
@@ -353,6 +449,7 @@ mod tests {
     }
 
     async fn host_with_recorder(store: Store, recorder: CallRecorder) -> HostContext {
+        let (events_tx, _events_rx) = mpsc::channel(PLUGIN_EVENT_CHANNEL_CAPACITY);
         let invocations = Arc::new(Mutex::new(HashMap::new()));
         invocations.lock().await.insert(
             "invocation".into(),
@@ -360,6 +457,8 @@ mod tests {
                 cancellation: CancellationToken::new(),
                 recorder: Some(recorder),
                 recorder_claimed: AtomicBool::new(false),
+                events: events_tx.downgrade(),
+                space_available: Arc::new(Notify::new()),
             }),
         );
         HostContext {
@@ -415,7 +514,7 @@ mod tests {
 
     #[test]
     fn recorded_plugin_request_omits_sensitive_headers() {
-        let (headers, body) = recorded_network_request(&network_params()).unwrap();
+        let headers = recorded_network_headers(&network_params()).unwrap();
 
         assert_eq!(
             headers,
@@ -424,7 +523,6 @@ mod tests {
                 "x-client-request-id": "request-1"
             })
         );
-        assert_eq!(body, serde_json::json!({ "model": "test", "stream": true }));
     }
 
     #[tokio::test]
@@ -432,9 +530,8 @@ mod tests {
         let (_directory, store, recorder) = recorder(true, "detailed-plugin").await;
         let host = host_with_recorder(store.clone(), recorder.clone()).await;
         let params = network_params();
-        let (_, _, first_recorder) = host.request("invocation", &params).await.unwrap();
-        let (_, _, second_recorder) = host.request("invocation", &params).await.unwrap();
-        let (_, body) = recorded_network_request(&params).unwrap();
+        let (_, _, first_recorder) = host.request("invocation", params.clone()).await.unwrap();
+        let (_, _, second_recorder) = host.request("invocation", params).await.unwrap();
 
         assert!(first_recorder.is_some());
         assert!(second_recorder.is_none());
@@ -458,7 +555,10 @@ mod tests {
                 "x-client-request-id": "request-1"
             })
         );
-        assert_eq!(request.body, body);
+        assert_eq!(
+            request.body,
+            serde_json::json!({ "model": "test", "stream": true })
+        );
         let chunks = store.llm_call_chunks("detailed-plugin").await.unwrap();
         let expected_response = "data: {\"type\":\"response.created\"}\n\ndata: [DONE]\n\n";
         assert_eq!(chunks.len(), 2);
@@ -482,7 +582,7 @@ mod tests {
             let (_directory, store, recorder) = recorder(detailed, "native-agent:retry").await;
             let host = host_with_recorder(store.clone(), recorder.clone()).await;
             let (request, _, observed) =
-                host.request("invocation", &network_params()).await.unwrap();
+                host.request("invocation", network_params()).await.unwrap();
             drop(request);
             assert!(observed.is_some());
             recorder.response_headers(401).await.unwrap();
@@ -491,17 +591,20 @@ mod tests {
                 .retry(&Error::Provider("expired token".into()))
                 .await
                 .unwrap();
+            let (retry_events_tx, _retry_events_rx) = mpsc::channel(PLUGIN_EVENT_CHANNEL_CAPACITY);
             host.invocations.lock().await.insert(
                 "retry".into(),
                 Arc::new(InvocationState {
                     cancellation: CancellationToken::new(),
                     recorder: Some(recorder.clone()),
                     recorder_claimed: AtomicBool::new(false),
+                    events: retry_events_tx.downgrade(),
+                    space_available: Arc::new(Notify::new()),
                 }),
             );
             let mut params = network_params();
             params["headers"]["x-client-request-id"] = "request-2".into();
-            let (request, _, observed) = host.request("retry", &params).await.unwrap();
+            let (request, _, observed) = host.request("retry", params).await.unwrap();
             drop(request);
             assert!(observed.is_some());
             recorder.response_headers(200).await.unwrap();
@@ -586,11 +689,10 @@ mod tests {
         let (_directory, store, recorder) = recorder(false, "standard-plugin").await;
         let host = host_with_recorder(store.clone(), recorder.clone()).await;
         let params = network_params();
-        let (_, body) = recorded_network_request(&params).unwrap();
-        let request_bytes = serde_json::to_string(&body).unwrap().len() as i64;
+        let request_bytes = params["body"].as_str().unwrap().len() as i64;
         let response = b"data: [DONE]\n\n";
 
-        let (_, _, observed) = host.request("invocation", &params).await.unwrap();
+        let (_, _, observed) = host.request("invocation", params).await.unwrap();
         assert!(observed.is_some());
         recorder.response_headers(204).await.unwrap();
         recorder.response_chunk(response).await.unwrap();
@@ -612,5 +714,68 @@ mod tests {
         assert_eq!(summary.response_bytes, response.len() as i64);
         assert_eq!(summary.stream_event_count, 1);
         assert!(!summary.detailed);
+    }
+
+    #[tokio::test]
+    async fn raw_plugin_network_request_extracts_metadata_and_handles_non_json_fallback() {
+        for detailed in [false, true] {
+            let (_directory, store, rec) =
+                recorder(detailed, &format!("raw-meta-{detailed}")).await;
+            let host = host_with_recorder(store.clone(), rec.clone()).await;
+            let raw_body = r#"{"model":"gpt-5","reasoning":{"effort":"high"},"service_tier":"priority","messages":[{"role":"user","content":"hello"}]}"#;
+            let mut params = network_params();
+            params["body"] = raw_body.into();
+
+            let (request, _, observed) = host.request("invocation", params).await.unwrap();
+            assert!(observed.is_some());
+            let built = request.build().unwrap();
+            assert_eq!(
+                built.body().and_then(|body| body.as_bytes()),
+                Some(raw_body.as_bytes())
+            );
+            rec.completed(FinishReason::Stop).await.unwrap();
+
+            let summary = store
+                .llm_call(&format!("raw-meta-{detailed}"))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(summary.request_bytes, Some(raw_body.len() as i64));
+            assert_eq!(summary.reasoning_effort.as_deref(), Some("high"));
+            assert_eq!(summary.fast, Some(true));
+            let saved = store
+                .llm_call_request(&format!("raw-meta-{detailed}"))
+                .await
+                .unwrap();
+            if detailed {
+                assert_eq!(
+                    saved.unwrap().body,
+                    serde_json::from_str::<serde_json::Value>(raw_body).unwrap()
+                );
+            } else {
+                assert!(saved.is_none());
+            }
+        }
+
+        let (_directory, store, rec) = recorder(true, "raw-non-json").await;
+        let host = host_with_recorder(store.clone(), rec.clone()).await;
+        let mut params = network_params();
+        params["body"] = "not-json-payload".into();
+        let (request, _, observed) = host.request("invocation", params).await.unwrap();
+        assert!(observed.is_some());
+        assert_eq!(
+            request.build().unwrap().body().and_then(|b| b.as_bytes()),
+            Some(b"not-json-payload".as_slice())
+        );
+        rec.completed(FinishReason::Stop).await.unwrap();
+        let saved = store
+            .llm_call_request("raw-non-json")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            saved.body,
+            serde_json::Value::String("not-json-payload".into())
+        );
     }
 }

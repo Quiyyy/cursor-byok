@@ -1,4 +1,7 @@
 //! Persists provider call payloads, timing, and usage.
+use std::borrow::Cow;
+
+use serde::{de, Deserialize, Deserializer};
 use sqlx::Row;
 
 use crate::{
@@ -102,6 +105,65 @@ impl Store {
         detailed: bool,
     ) -> Result<()> {
         let body_json = serde_json::to_string(body)?;
+        // Record the final protocol value, including a configured extra-param override.
+        // Opaque account protocols without these fields retain their invocation metadata.
+        let effort = body
+            .get("reasoning_effort")
+            .or_else(|| body.pointer("/reasoning/effort"))
+            .or_else(|| body.pointer("/output_config/effort"));
+        let tier = body.get("service_tier");
+        let metadata = RequestMetadata {
+            has_effort: effort.is_some(),
+            effort: effort.and_then(serde_json::Value::as_str),
+            has_tier: tier.is_some(),
+            fast: matches!(
+                tier.and_then(serde_json::Value::as_str),
+                Some("priority" | "ultrafast")
+            ),
+        };
+        self.persist_llm_request(call_id, headers, &body_json, metadata, detailed)
+            .await
+    }
+
+    pub async fn record_llm_request_raw(
+        &self,
+        call_id: &str,
+        headers: &serde_json::Value,
+        raw_body: Option<&str>,
+        detailed: bool,
+    ) -> Result<()> {
+        let fallback_json;
+        let (body_json, extracted) = match raw_body {
+            None => ("null", RawRequestMetadata::default()),
+            Some(raw) => match serde_json::from_str::<RawRequestMetadata>(raw) {
+                Ok(metadata) => (raw, metadata),
+                Err(_) => {
+                    fallback_json = serde_json::to_string(raw)?;
+                    (fallback_json.as_str(), RawRequestMetadata::default())
+                }
+            },
+        };
+        let metadata = RequestMetadata {
+            has_effort: extracted.effort.is_some(),
+            effort: extracted.effort.as_ref().and_then(Option::as_deref),
+            has_tier: extracted.service_tier.is_some(),
+            fast: matches!(
+                extracted.service_tier.as_ref().and_then(Option::as_deref),
+                Some("priority" | "ultrafast")
+            ),
+        };
+        self.persist_llm_request(call_id, headers, body_json, metadata, detailed)
+            .await
+    }
+
+    async fn persist_llm_request(
+        &self,
+        call_id: &str,
+        headers: &serde_json::Value,
+        body_json: &str,
+        metadata: RequestMetadata<'_>,
+        detailed: bool,
+    ) -> Result<()> {
         let headers_json = detailed
             .then(|| serde_json::to_string(headers))
             .transpose()?;
@@ -111,25 +173,18 @@ impl Store {
             sqlx::query("INSERT INTO llm_call_requests(call_id, headers_json, body_json, byte_count) SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM llm_calls WHERE call_id = ?)")
                 .bind(call_id)
                 .bind(headers_json)
-                .bind(&body_json)
+                .bind(body_json)
                 .bind(body_json.len() as i64)
                 .bind(call_id)
                 .execute(&mut *transaction)
                 .await?;
         }
-        // Record the final protocol value, including a configured extra-param override.
-        // Opaque account protocols without these fields retain their invocation metadata.
-        let effort = body
-            .get("reasoning_effort")
-            .or_else(|| body.pointer("/reasoning/effort"))
-            .or_else(|| body.pointer("/output_config/effort"));
-        let tier = body.get("service_tier");
         sqlx::query("UPDATE llm_calls SET request_bytes = ?, reasoning_effort = CASE WHEN ? THEN ? ELSE reasoning_effort END, fast = CASE WHEN ? THEN ? ELSE fast END WHERE call_id = ?")
             .bind(body_json.len() as i64)
-            .bind(effort.is_some())
-            .bind(effort.and_then(serde_json::Value::as_str))
-            .bind(tier.is_some())
-            .bind(matches!(tier.and_then(serde_json::Value::as_str), Some("priority" | "ultrafast")))
+            .bind(metadata.has_effort)
+            .bind(metadata.effort)
+            .bind(metadata.has_tier)
+            .bind(metadata.fast)
             .bind(call_id)
             .execute(&mut *transaction)
             .await?;
@@ -304,9 +359,11 @@ impl Store {
         .fetch_optional(&self.pool)
         .await?;
         row.map(|row| {
+            let headers_json: &str = row.try_get("headers_json")?;
+            let body_json: &str = row.try_get("body_json")?;
             Ok(LlmCallRequest {
-                headers: serde_json::from_str(row.try_get("headers_json")?)?,
-                body: serde_json::from_str(row.try_get("body_json")?)?,
+                headers: parse_json_or_string(headers_json),
+                body: parse_json_or_string(body_json),
                 byte_count: row.try_get("byte_count")?,
             })
         })
@@ -329,6 +386,245 @@ impl Store {
             })
             .collect()
     }
+}
+
+struct RequestMetadata<'a> {
+    has_effort: bool,
+    effort: Option<&'a str>,
+    has_tier: bool,
+    fast: bool,
+}
+
+#[derive(Default)]
+struct RawRequestMetadata {
+    effort: Option<Option<String>>,
+    service_tier: Option<Option<String>>,
+}
+
+struct OptionalStringField(Option<String>);
+
+impl<'de> Deserialize<'de> for OptionalStringField {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> de::Visitor<'de> for Visitor {
+            type Value = OptionalStringField;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("any JSON value")
+            }
+
+            fn visit_str<E: de::Error>(self, value: &str) -> std::result::Result<Self::Value, E> {
+                Ok(OptionalStringField(Some(value.to_owned())))
+            }
+
+            fn visit_string<E: de::Error>(
+                self,
+                value: String,
+            ) -> std::result::Result<Self::Value, E> {
+                Ok(OptionalStringField(Some(value)))
+            }
+
+            fn visit_bool<E>(self, _: bool) -> std::result::Result<Self::Value, E> {
+                Ok(OptionalStringField(None))
+            }
+
+            fn visit_i64<E>(self, _: i64) -> std::result::Result<Self::Value, E> {
+                Ok(OptionalStringField(None))
+            }
+
+            fn visit_u64<E>(self, _: u64) -> std::result::Result<Self::Value, E> {
+                Ok(OptionalStringField(None))
+            }
+
+            fn visit_f64<E>(self, _: f64) -> std::result::Result<Self::Value, E> {
+                Ok(OptionalStringField(None))
+            }
+
+            fn visit_unit<E>(self) -> std::result::Result<Self::Value, E> {
+                Ok(OptionalStringField(None))
+            }
+
+            fn visit_none<E>(self) -> std::result::Result<Self::Value, E> {
+                Ok(OptionalStringField(None))
+            }
+
+            fn visit_seq<A: de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                while seq.next_element::<de::IgnoredAny>()?.is_some() {}
+                Ok(OptionalStringField(None))
+            }
+
+            fn visit_map<A: de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                while map
+                    .next_entry::<de::IgnoredAny, de::IgnoredAny>()?
+                    .is_some()
+                {}
+                Ok(OptionalStringField(None))
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+struct NestedEffortField(Option<Option<String>>);
+
+impl<'de> Deserialize<'de> for NestedEffortField {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> de::Visitor<'de> for Visitor {
+            type Value = NestedEffortField;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("any JSON value")
+            }
+
+            fn visit_bool<E>(self, _: bool) -> std::result::Result<Self::Value, E> {
+                Ok(NestedEffortField(None))
+            }
+
+            fn visit_i64<E>(self, _: i64) -> std::result::Result<Self::Value, E> {
+                Ok(NestedEffortField(None))
+            }
+
+            fn visit_u64<E>(self, _: u64) -> std::result::Result<Self::Value, E> {
+                Ok(NestedEffortField(None))
+            }
+
+            fn visit_f64<E>(self, _: f64) -> std::result::Result<Self::Value, E> {
+                Ok(NestedEffortField(None))
+            }
+
+            fn visit_str<E>(self, _: &str) -> std::result::Result<Self::Value, E> {
+                Ok(NestedEffortField(None))
+            }
+
+            fn visit_unit<E>(self) -> std::result::Result<Self::Value, E> {
+                Ok(NestedEffortField(None))
+            }
+
+            fn visit_none<E>(self) -> std::result::Result<Self::Value, E> {
+                Ok(NestedEffortField(None))
+            }
+
+            fn visit_seq<A: de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                while seq.next_element::<de::IgnoredAny>()?.is_some() {}
+                Ok(NestedEffortField(None))
+            }
+
+            fn visit_map<A: de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let mut effort = None;
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    if key == "effort" {
+                        effort = Some(map.next_value::<OptionalStringField>()?.0);
+                    } else {
+                        map.next_value::<de::IgnoredAny>()?;
+                    }
+                }
+                Ok(NestedEffortField(effort))
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+impl<'de> Deserialize<'de> for RawRequestMetadata {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> de::Visitor<'de> for Visitor {
+            type Value = RawRequestMetadata;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("any JSON value")
+            }
+
+            fn visit_bool<E>(self, _: bool) -> std::result::Result<Self::Value, E> {
+                Ok(RawRequestMetadata::default())
+            }
+
+            fn visit_i64<E>(self, _: i64) -> std::result::Result<Self::Value, E> {
+                Ok(RawRequestMetadata::default())
+            }
+
+            fn visit_u64<E>(self, _: u64) -> std::result::Result<Self::Value, E> {
+                Ok(RawRequestMetadata::default())
+            }
+
+            fn visit_f64<E>(self, _: f64) -> std::result::Result<Self::Value, E> {
+                Ok(RawRequestMetadata::default())
+            }
+
+            fn visit_str<E>(self, _: &str) -> std::result::Result<Self::Value, E> {
+                Ok(RawRequestMetadata::default())
+            }
+
+            fn visit_unit<E>(self) -> std::result::Result<Self::Value, E> {
+                Ok(RawRequestMetadata::default())
+            }
+
+            fn visit_none<E>(self) -> std::result::Result<Self::Value, E> {
+                Ok(RawRequestMetadata::default())
+            }
+
+            fn visit_seq<A: de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                while seq.next_element::<de::IgnoredAny>()?.is_some() {}
+                Ok(RawRequestMetadata::default())
+            }
+
+            fn visit_map<A: de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let mut reasoning_effort = None;
+                let mut reasoning_nested_effort = None;
+                let mut output_config_effort = None;
+                let mut service_tier = None;
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "reasoning_effort" => {
+                            reasoning_effort = Some(map.next_value::<OptionalStringField>()?.0);
+                        }
+                        "reasoning" => {
+                            reasoning_nested_effort = map.next_value::<NestedEffortField>()?.0;
+                        }
+                        "output_config" => {
+                            output_config_effort = map.next_value::<NestedEffortField>()?.0;
+                        }
+                        "service_tier" => {
+                            service_tier = Some(map.next_value::<OptionalStringField>()?.0);
+                        }
+                        _ => {
+                            map.next_value::<de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(RawRequestMetadata {
+                    effort: reasoning_effort
+                        .or(reasoning_nested_effort)
+                        .or(output_config_effort),
+                    service_tier,
+                })
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+fn parse_json_or_string(raw: &str) -> serde_json::Value {
+    serde_json::from_str(raw).unwrap_or_else(|_| serde_json::Value::String(raw.to_owned()))
 }
 
 fn as_i64(value: Option<u64>) -> Option<i64> {
@@ -509,5 +805,283 @@ mod tests {
         store.clear_all_statistics_storage().await.unwrap();
         let r6 = rx.try_recv().unwrap();
         assert!(r6 > r5);
+    }
+
+    #[tokio::test]
+    async fn raw_request_recording_extracts_metadata_and_preserves_payload_semantics() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::connect(&format!(
+            "sqlite://{}",
+            directory.path().join("test.db").display()
+        ))
+        .await
+        .unwrap();
+
+        let start = |call_id: &str, effort: Option<&str>, fast: bool, detailed: bool| NewLlmCall {
+            call_id: call_id.into(),
+            run_id: "run".into(),
+            conversation_id: "conversation".into(),
+            model_hash: "plugin:test/provider/model".into(),
+            provider_type: ProviderType::Plugin,
+            provider_url: "plugin://test/provider".into(),
+            request_type: ProviderType::Plugin,
+            request_url: "plugin://test/provider".into(),
+            model_id: "model".into(),
+            display_name: "Model".into(),
+            reasoning_effort: effort.map(str::to_owned),
+            fast,
+            message_count: 1,
+            tool_count: 0,
+            detailed,
+        };
+
+        let headers = serde_json::json!({ "content-type": "application/json" });
+        let cases = [
+            (
+                "top-level-effort-and-priority",
+                None,
+                false,
+                Some(
+                    r#"{"model":"gpt","messages":[{"role":"user","content":"large payload"}],"reasoning_effort":"high","service_tier":"priority"}"#,
+                ),
+                Some("high"),
+                Some(true),
+                serde_json::json!({
+                    "model": "gpt",
+                    "messages": [{"role": "user", "content": "large payload"}],
+                    "reasoning_effort": "high",
+                    "service_tier": "priority"
+                }),
+            ),
+            (
+                "nested-reasoning-effort-and-ultrafast",
+                None,
+                false,
+                Some(
+                    r#"{"reasoning":{"summary":"auto","effort":"medium"},"service_tier":"ultrafast"}"#,
+                ),
+                Some("medium"),
+                Some(true),
+                serde_json::json!({
+                    "reasoning": { "summary": "auto", "effort": "medium" },
+                    "service_tier": "ultrafast"
+                }),
+            ),
+            (
+                "output-config-effort-and-default-tier",
+                Some("high"),
+                true,
+                Some(r#"{"output_config":{"effort":"low"},"service_tier":"default"}"#),
+                Some("low"),
+                Some(false),
+                serde_json::json!({
+                    "output_config": { "effort": "low" },
+                    "service_tier": "default"
+                }),
+            ),
+            (
+                "precedence-and-null-clears-metadata",
+                Some("high"),
+                true,
+                Some(
+                    r#"{"output_config":{"effort":"low"},"reasoning":{"effort":"medium"},"reasoning_effort":null,"service_tier":null}"#,
+                ),
+                None,
+                Some(false),
+                serde_json::json!({
+                    "output_config": { "effort": "low" },
+                    "reasoning": { "effort": "medium" },
+                    "reasoning_effort": null,
+                    "service_tier": null
+                }),
+            ),
+            (
+                "absent-fields-retain-initial-metadata",
+                Some("medium"),
+                true,
+                Some(r#"{"model":"opaque","messages":[]}"#),
+                Some("medium"),
+                Some(true),
+                serde_json::json!({ "model": "opaque", "messages": [] }),
+            ),
+            (
+                "non-object-nested-fields-stay-valid-json",
+                Some("medium"),
+                true,
+                Some(r#"{"reasoning":true,"output_config":[1,2],"service_tier":42}"#),
+                Some("medium"),
+                Some(false),
+                serde_json::json!({ "reasoning": true, "output_config": [1, 2], "service_tier": 42 }),
+            ),
+            (
+                "non-object-root-json",
+                Some("low"),
+                true,
+                Some(r#"[1,2,3]"#),
+                Some("low"),
+                Some(true),
+                serde_json::json!([1, 2, 3]),
+            ),
+            (
+                "non-json-string-fallback",
+                Some("low"),
+                true,
+                Some("plain text body"),
+                Some("low"),
+                Some(true),
+                serde_json::Value::String("plain text body".into()),
+            ),
+            (
+                "trailing-garbage-falls-back-to-string",
+                None,
+                false,
+                Some(r#"{"a":1} trailing"#),
+                None,
+                Some(false),
+                serde_json::Value::String(r#"{"a":1} trailing"#.into()),
+            ),
+            (
+                "missing-body-records-null",
+                Some("medium"),
+                false,
+                None,
+                Some("medium"),
+                Some(false),
+                serde_json::Value::Null,
+            ),
+        ];
+
+        for detailed in [false, true] {
+            for (
+                name,
+                initial_effort,
+                initial_fast,
+                raw,
+                expected_effort,
+                expected_fast,
+                expected_body,
+            ) in &cases
+            {
+                let call_id = format!("{name}-{detailed}");
+                store
+                    .start_llm_call(&start(&call_id, *initial_effort, *initial_fast, detailed))
+                    .await
+                    .unwrap();
+                store
+                    .record_llm_request_raw(&call_id, &headers, *raw, detailed)
+                    .await
+                    .unwrap();
+
+                let expected_bytes = match raw {
+                    None => "null".len() as i64,
+                    Some(raw) if serde_json::from_str::<serde_json::Value>(raw).is_ok() => {
+                        raw.len() as i64
+                    }
+                    Some(raw) => serde_json::to_string(raw).unwrap().len() as i64,
+                };
+                let summary = store.llm_call(&call_id).await.unwrap().unwrap();
+                assert_eq!(summary.request_bytes, Some(expected_bytes), "{call_id}");
+                assert_eq!(
+                    summary.reasoning_effort.as_deref(),
+                    *expected_effort,
+                    "{call_id}"
+                );
+                assert_eq!(summary.fast, *expected_fast, "{call_id}");
+
+                let saved = store.llm_call_request(&call_id).await.unwrap();
+                if detailed {
+                    let saved = saved.expect("detailed request must be stored");
+                    assert_eq!(saved.headers, headers, "{call_id}");
+                    assert_eq!(saved.body, *expected_body, "{call_id}");
+                    assert_eq!(saved.byte_count, expected_bytes, "{call_id}");
+                } else {
+                    assert!(saved.is_none(), "{call_id}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn detailed_request_read_falls_back_to_string_for_lone_surrogate_and_deep_nesting() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::connect(&format!(
+            "sqlite://{}",
+            directory.path().join("test.db").display()
+        ))
+        .await
+        .unwrap();
+
+        let headers = serde_json::json!({ "content-type": "application/json" });
+        let lone_surrogate = r#"{"model":"gpt","reasoning_effort":"high","service_tier":"priority","messages":[{"content":"\uD800"}]}"#;
+        let deep_nesting = format!(
+            r#"{{"model":"gpt","reasoning":{{"effort":"medium"}},"messages":{}{}}}"#,
+            "[".repeat(160),
+            "]".repeat(160)
+        );
+        assert!(
+            serde_json::from_str::<serde_json::Value>(lone_surrogate).is_err(),
+            "test fixture must trigger serde_json Value surrogate error"
+        );
+        assert!(
+            serde_json::from_str::<serde_json::Value>(&deep_nesting).is_err(),
+            "test fixture must exceed serde_json Value recursion depth limit"
+        );
+
+        for (call_id, raw, expected_effort, expected_fast) in [
+            ("lone-surrogate", lone_surrogate, Some("high"), Some(true)),
+            (
+                "deep-nesting",
+                deep_nesting.as_str(),
+                Some("medium"),
+                Some(false),
+            ),
+        ] {
+            store
+                .start_llm_call(&NewLlmCall {
+                    call_id: call_id.into(),
+                    run_id: "run".into(),
+                    conversation_id: "conversation".into(),
+                    model_hash: "plugin:test/provider/model".into(),
+                    provider_type: ProviderType::Plugin,
+                    provider_url: "plugin://test/provider".into(),
+                    request_type: ProviderType::Plugin,
+                    request_url: "plugin://test/provider".into(),
+                    model_id: "model".into(),
+                    display_name: "Model".into(),
+                    reasoning_effort: None,
+                    fast: false,
+                    message_count: 1,
+                    tool_count: 0,
+                    detailed: true,
+                })
+                .await
+                .unwrap();
+            store
+                .record_llm_request_raw(call_id, &headers, Some(raw), true)
+                .await
+                .unwrap();
+
+            let summary = store.llm_call(call_id).await.unwrap().unwrap();
+            assert_eq!(summary.request_bytes, Some(raw.len() as i64), "{call_id}");
+            assert_eq!(
+                summary.reasoning_effort.as_deref(),
+                expected_effort,
+                "{call_id}"
+            );
+            assert_eq!(summary.fast, expected_fast, "{call_id}");
+
+            let saved = store
+                .llm_call_request(call_id)
+                .await
+                .expect("reading detailed request must not fail")
+                .expect("detailed request must exist");
+            assert_eq!(saved.headers, headers, "{call_id}");
+            assert_eq!(
+                saved.body,
+                serde_json::Value::String(raw.into()),
+                "{call_id}"
+            );
+            assert_eq!(saved.byte_count, raw.len() as i64, "{call_id}");
+        }
     }
 }

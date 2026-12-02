@@ -1,6 +1,15 @@
 //! Runs one provider request with bounded authentication retry.
 use super::*;
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProviderInvokeParams<'a> {
+    provider_id: &'a str,
+    model: &'a serde_json::Value,
+    resource: Option<serde_json::Value>,
+    request: &'a wire::WireLlmRequest<'a>,
+}
+
 impl PluginRegistry {
     pub fn stream_model(
         &self,
@@ -32,18 +41,19 @@ impl PluginRegistry {
                 None => None,
             };
             stored.restrict_service_tiers(resource.as_ref().map(|(_, r)| r.id.as_str()));
+            let model_snapshot = stored.snapshot();
             let request = wire::llm_request(&invocation)?;
             let worker = registry.worker(&entry, &executable).await;
             yield ModelEvent::Start { model_call_id: invocation.call_id.clone() };
             for attempt in 0..2 {
                 if cancellation.is_cancelled() { Err(Error::Cancelled)?; }
-                let params = serde_json::json!({
-                    "providerId": provider_id,
-                    "model": stored.snapshot(),
-                    "resource": resource.as_ref().map(|(kind, record)| record.snapshot(kind)),
-                    "request": request,
-                });
-                let mut items = worker.invoke_streaming("provider.invoke", params, cancellation.clone(), Some(recorder.clone())).await?;
+                let params = ProviderInvokeParams {
+                    provider_id: &provider_id,
+                    model: &model_snapshot,
+                    resource: resource.as_ref().map(|(kind, record)| record.snapshot(kind)),
+                    request: &request,
+                };
+                let mut items = worker.invoke_streaming("provider.invoke", &params, cancellation.clone(), Some(recorder.clone())).await?;
                 let mut emitted = false;
                 let mut retry = false;
                 while let Some(item) = items.recv().await {
