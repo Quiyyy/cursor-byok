@@ -12,6 +12,7 @@ const state = createStore<CallsState>({
   error: null
 });
 const update = state.update;
+let latestRefreshSeq = 0;
 async function perform(task: () => Promise<void>) {
   update({
     error: null
@@ -27,13 +28,17 @@ async function perform(task: () => Promise<void>) {
 export const callsStore = {
   getSnapshot: state.getSnapshot,
   async refreshCalls() {
+    const seq = ++latestRefreshSeq;
     try {
+      const calls = await api.calls();
+      if (seq !== latestRefreshSeq) return;
       update({
-        calls: await api.calls(),
+        calls,
         loaded: true,
         error: null
       });
     } catch (cause) {
+      if (seq !== latestRefreshSeq) return;
       update({
         loaded: true,
         error: cause instanceof Error ? cause.message : String(cause)

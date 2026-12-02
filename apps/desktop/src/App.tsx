@@ -1,33 +1,39 @@
-import { useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef, type ReactNode } from "react";
 import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
 import { TooltipProvider } from "./shared/ui/Tooltip";
 import { MessageProvider } from "./shared/ui/MessageProvider";
 import { useMessage } from "./shared/ui/message";
 import { AppFrame } from "./shell/AppFrame";
 import { AppLayout } from "./shell/AppLayout";
-import { CallsPage } from "./features/calls/CallsPage";
-import { CallDetailsPage } from "./features/calls/CallDetailsPage";
-import { CursorSettingsPage } from "./features/models/CursorSettingsPage";
-import { HomePage } from "./features/home/HomePage";
-import { PluginManagementPage } from "./features/plugins/PluginManagementPage";
-import { SettingsPage } from "./features/settings/SettingsPage";
 import { updateStore } from "./shared/store/updateStore";
+import styles from "./App.module.scss";
+
+const HomePage = lazy(() => import("./features/home/HomePage").then((module) => ({ default: module.HomePage })));
+const CallsPage = lazy(() => import("./features/calls/CallsPage").then((module) => ({ default: module.CallsPage })));
+const CallDetailsPage = lazy(() => import("./features/calls/CallDetailsPage").then((module) => ({ default: module.CallDetailsPage })));
+const CursorSettingsPage = lazy(() => import("./features/models/CursorSettingsPage").then((module) => ({ default: module.CursorSettingsPage })));
+const PluginManagementPage = lazy(() => import("./features/plugins/PluginManagementPage").then((module) => ({ default: module.PluginManagementPage })));
+const SettingsPage = lazy(() => import("./features/settings/SettingsPage").then((module) => ({ default: module.SettingsPage })));
 
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1_000;
+
+function lazyRoute(element: ReactNode) {
+  return <Suspense fallback={<div className={styles.routeFallback} aria-busy="true" />}>{element}</Suspense>;
+}
 
 export function App() {
   return (
     <TooltipProvider>
       <HashRouter>
         <Routes>
-          <Route path="calls/:callId" element={<CallDetailsPage />} />
+          <Route path="calls/:callId" element={lazyRoute(<CallDetailsPage />)} />
           <Route element={<AppFrame />}>
             <Route element={<AppLayout />}>
-              <Route index element={<HomePage />} />
-              <Route path="calls" element={<CallsPage />} />
-              <Route path="models" element={<CursorSettingsPage />} />
-              <Route path="providers" element={<PluginManagementPage />} />
-              <Route path="settings" element={<SettingsPage />} />
+              <Route index element={lazyRoute(<HomePage />)} />
+              <Route path="calls" element={lazyRoute(<CallsPage />)} />
+              <Route path="models" element={lazyRoute(<CursorSettingsPage />)} />
+              <Route path="providers" element={lazyRoute(<PluginManagementPage />)} />
+              <Route path="settings" element={lazyRoute(<SettingsPage />)} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>

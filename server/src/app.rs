@@ -25,6 +25,7 @@ pub struct App {
     router: axum::Router,
     harness: CursorHarness,
     store: Store,
+    shutdown: CancellationToken,
 }
 
 impl App {
@@ -62,6 +63,7 @@ impl App {
         );
         let services = CursorServices::new(store.clone(), provider.clone(), Some(plugins.clone()));
         let harness = CursorHarness::new(store.clone(), clients.clone())?;
+        let shutdown = CancellationToken::new();
         let control = control::ControlState::new(
             store.clone(),
             provider.clone(),
@@ -69,7 +71,8 @@ impl App {
             plugins.clone(),
             clients.clone(),
             harness.clone(),
-        );
+        )
+        .with_shutdown(shutdown.clone());
         let native = api::byok::native_router(
             store.clone(),
             plugins,
@@ -100,6 +103,7 @@ impl App {
             harness,
             store,
             config,
+            shutdown,
         })
     }
 
@@ -148,14 +152,23 @@ impl App {
         self.harness.set_backend_addr(address);
         tracing::info!(%address, "cursor server listening");
         let harness = self.harness;
+        let router_shutdown = self.shutdown;
+        let _stop_streams = router_shutdown.clone().drop_guard();
         let graceful = shutdown.clone();
+        let graceful_streams = router_shutdown.clone();
         let server = axum::serve(listener, self.router)
             .with_graceful_shutdown(async move {
                 graceful.cancelled().await;
+                graceful_streams.cancel();
             })
             .into_future();
         let startup = harness.restore_on_start();
-        serve_lifecycle(server, startup, shutdown, harness.disable()).await
+        let cleanup_streams = router_shutdown.clone();
+        let cleanup = async {
+            cleanup_streams.cancel();
+            harness.disable().await
+        };
+        serve_lifecycle(server, startup, shutdown, cleanup).await
     }
 }
 
@@ -354,5 +367,97 @@ mod tests {
         )
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn active_calls_sse_stream_closes_immediately_on_graceful_shutdown() {
+        use futures_util::StreamExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::connect(&format!(
+            "sqlite://{}",
+            directory.path().join("test.db").display()
+        ))
+        .await
+        .unwrap();
+        let runtime = PluginRuntime::in_directory(directory.path().join("runtime")).unwrap();
+        let clients = crate::network::NetworkClients::new(store.clone());
+        let plugins = PluginRegistry::in_directory(
+            clients.clone(),
+            runtime.clone(),
+            "test".into(),
+            directory.path().join("plugins"),
+        )
+        .unwrap();
+        let provider = Arc::new(ProviderRouter::new(
+            store.clone(),
+            plugins.clone(),
+            clients.clone(),
+            Duration::from_secs(10),
+            Duration::from_secs(10),
+        ));
+        let harness = CursorHarness::new(store.clone(), clients.clone()).unwrap();
+        let router_shutdown = CancellationToken::new();
+        let control =
+            control::ControlState::new(store.clone(), provider, runtime, plugins, clients, harness)
+                .with_shutdown(router_shutdown.clone());
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let shutdown = CancellationToken::new();
+        let graceful = shutdown.clone();
+        let graceful_streams = router_shutdown.clone();
+        let server = axum::serve(listener, control::api_router(control))
+            .with_graceful_shutdown(async move {
+                graceful.cancelled().await;
+                graceful_streams.cancel();
+            })
+            .into_future();
+        let cleanup_streams = router_shutdown.clone();
+        let running = tokio::spawn(serve_lifecycle(
+            server,
+            async { Ok(()) },
+            shutdown.clone(),
+            async move {
+                cleanup_streams.cancel();
+                Ok(())
+            },
+        ));
+
+        let response = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(format!(
+                "http://{address}/__byok-api__/api/llm-calls/events"
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert!(response.status().is_success());
+        let mut body = response.bytes_stream();
+        let first_chunk = tokio::time::timeout(Duration::from_secs(2), body.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&first_chunk).contains(": connected"));
+
+        shutdown.cancel();
+
+        // Both the SSE stream and the server must close promptly without hitting the 10s timeout.
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(chunk) = body.next().await {
+                let _ = chunk.unwrap();
+            }
+        })
+        .await
+        .expect("SSE stream did not close on shutdown");
+
+        tokio::time::timeout(Duration::from_secs(2), running)
+            .await
+            .expect("server did not finish graceful shutdown promptly")
+            .unwrap()
+            .unwrap();
     }
 }

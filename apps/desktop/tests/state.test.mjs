@@ -175,3 +175,31 @@ test("settings refresh recovers model choices without querying takeover", async 
     await server.close();
   }
 });
+
+test("callsStore ignores stale out-of-order refresh responses", async () => {
+  const originals = Object.fromEntries(["fetch", "window", "t"].map(key => [key, globalThis[key]]));
+  globalThis.window = { location: { protocol: "http:", hostname: "127.0.0.1" } };
+  globalThis.t = text => text;
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  let callIndex = 0;
+  globalThis.fetch = async () => {
+    callIndex += 1;
+    return callIndex === 1 ? first.promise : second.promise;
+  };
+  const server = await createServer({ root: fileURLToPath(new URL("../", import.meta.url)), configFile: false, server: { middlewareMode: true, watch: null }, appType: "custom" });
+  try {
+    const { callsStore } = await server.ssrLoadModule("/src/features/calls/state.ts");
+    const req1 = callsStore.refreshCalls();
+    const req2 = callsStore.refreshCalls();
+    second.resolve(Response.json([{ call_id: "newer", status: "completed" }]));
+    await req2;
+    assert.deepEqual(callsStore.getSnapshot().calls.map(call => call.call_id), ["newer"]);
+    first.resolve(Response.json([{ call_id: "stale", status: "running" }]));
+    await req1;
+    assert.deepEqual(callsStore.getSnapshot().calls.map(call => call.call_id), ["newer"]);
+  } finally {
+    Object.assign(globalThis, originals);
+    await server.close();
+  }
+});

@@ -132,6 +132,7 @@ pub fn api_router(service: ControlState) -> Router {
             post(models::test).delete(models::cancel),
         )
         .route("/__byok-api__/api/llm-calls", get(calls::list))
+        .route("/__byok-api__/api/llm-calls/events", get(calls::events))
         .route("/__byok-api__/api/llm-calls/{call_id}", get(calls::detail))
         .route("/__byok-api__/api/plugins", get(plugins::list))
         .route(

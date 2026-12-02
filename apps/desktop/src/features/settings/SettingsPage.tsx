@@ -46,17 +46,43 @@ export function SettingsPage() {
   const [editingTab, setEditingTab] = useState(false);
   const [savingTab, setSavingTab] = useState(false);
   useEffect(() => {
-    const report = (cause: unknown) => message(cause instanceof Error ? cause.message : String(cause));
-    void api.statisticsStorage().then(setStorage).catch(report);
-    void api.proxySettings().then((next) => {
-      setOutboundProxy(next);
-      setProxyDraft({ mode: next.mode, address: next.address, auth_enabled: next.auth_enabled, username: next.username, password: "" });
+    if (category !== "data") return;
+    let active = true;
+    const report = (cause: unknown) => {
+      if (active) message(cause instanceof Error ? cause.message : String(cause));
+    };
+    void api.statisticsStorage().then((next) => {
+      if (active) setStorage(next);
     }).catch(report);
-    void api.tabSettings().then((next) => {
-      setTabSettings(next);
-      setTabDraft(next);
-    }).catch(report);
-  }, [message]);
+    return () => {
+      active = false;
+    };
+  }, [category, message]);
+
+  useEffect(() => {
+    if (category !== "network" || (outboundProxy !== null && tabSettings !== null)) return;
+    let active = true;
+    const report = (cause: unknown) => {
+      if (active) message(cause instanceof Error ? cause.message : String(cause));
+    };
+    if (outboundProxy === null) {
+      void api.proxySettings().then((next) => {
+        if (!active) return;
+        setOutboundProxy(next);
+        setProxyDraft({ mode: next.mode, address: next.address, auth_enabled: next.auth_enabled, username: next.username, password: "" });
+      }).catch(report);
+    }
+    if (tabSettings === null) {
+      void api.tabSettings().then((next) => {
+        if (!active) return;
+        setTabSettings(next);
+        setTabDraft(next);
+      }).catch(report);
+    }
+    return () => {
+      active = false;
+    };
+  }, [category, message, outboundProxy, tabSettings]);
   useEffect(() => {
     setProxyPort(String(ports.proxy_port));
     setServicePort(String(ports.service_port));

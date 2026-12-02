@@ -21,6 +21,7 @@ pub struct ControlState {
     pub(super) plugins: PluginRegistry,
     pub(super) clients: NetworkClients,
     pub(super) model_tests: Arc<Mutex<BTreeMap<String, CancellationToken>>>,
+    pub(super) shutdown: CancellationToken,
 }
 impl ControlState {
     pub fn new(
@@ -39,6 +40,12 @@ impl ControlState {
             plugins,
             clients,
             model_tests: Arc::new(Mutex::new(BTreeMap::new())),
+            shutdown: CancellationToken::new(),
         }
+    }
+
+    pub fn with_shutdown(mut self, shutdown: CancellationToken) -> Self {
+        self.shutdown = shutdown;
+        self
     }
 }

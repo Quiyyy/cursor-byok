@@ -89,12 +89,16 @@ impl Store {
         let now = now_ms();
         let _write = self.writes.lock().await;
         let mut transaction = self.pool.begin().await?;
-        if next_hash != current.model_hash {
+        let calls_updated = if next_hash != current.model_hash {
             sqlx::query("UPDATE llm_calls SET model_hash = NULL WHERE model_hash = ?")
                 .bind(&current.model_hash)
                 .execute(&mut *transaction)
-                .await?;
-        }
+                .await?
+                .rows_affected()
+                > 0
+        } else {
+            false
+        };
         let result = sqlx::query(
             r#"UPDATE model_configs SET
                 model_hash = ?, sort_order = ?, display_name = ?, group_name = ?, model_type = ?, base_url = ?,
@@ -137,6 +141,10 @@ impl Store {
             return Err(Error::RunNotFound(format!("model {current_hash}")));
         }
         transaction.commit().await?;
+        drop(_write);
+        if calls_updated {
+            self.notify_calls_changed();
+        }
         Ok(self
             .model(&next_hash)
             .await?
@@ -146,10 +154,13 @@ impl Store {
     pub async fn delete_model(&self, hash: &str) -> Result<()> {
         let _write = self.writes.lock().await;
         let mut transaction = self.pool.begin().await?;
-        sqlx::query("UPDATE llm_calls SET model_hash = NULL WHERE model_hash = ?")
-            .bind(hash)
-            .execute(&mut *transaction)
-            .await?;
+        let calls_updated =
+            sqlx::query("UPDATE llm_calls SET model_hash = NULL WHERE model_hash = ?")
+                .bind(hash)
+                .execute(&mut *transaction)
+                .await?
+                .rows_affected()
+                > 0;
         let result = sqlx::query("DELETE FROM model_configs WHERE model_hash = ?")
             .bind(hash)
             .execute(&mut *transaction)
@@ -158,6 +169,10 @@ impl Store {
             return Err(Error::RunNotFound(format!("model {hash}")));
         }
         transaction.commit().await?;
+        drop(_write);
+        if calls_updated {
+            self.notify_calls_changed();
+        }
         Ok(())
     }
 

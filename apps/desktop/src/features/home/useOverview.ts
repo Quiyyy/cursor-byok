@@ -28,15 +28,20 @@ const empty: Overview = {
 export function useOverview(range: {
   startMs: number;
   endMs: number;
-} | null, modelHashes: string[] | undefined, refreshVersion: number) {
+} | null, modelHashes: string[] | undefined, refreshVersion: number, enabled = true) {
   const {
     revision
   } = invalidation.useSnapshot();
-  const [overview, setOverview] = useState<Overview | null>(null);
+  const epoch = `${refreshVersion}:${revision}`;
+  const [state, setState] = useState<{ overview: Overview; epoch: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const startMs = range?.startMs,
     endMs = range?.endMs;
   useEffect(() => {
+    if (!enabled) {
+      setBusy(false);
+      return;
+    }
     let active = true;
     setBusy(true);
     // A null range requests all persisted calls, independently of chart filters.
@@ -45,7 +50,7 @@ export function useOverview(range: {
       endMs,
       modelHashes
     }).then(next => {
-      if (active) setOverview(next);
+      if (active) setState({ overview: next, epoch });
     }).catch(cause => {
       if (active) message(cause instanceof Error ? cause.message : String(cause));
     }).finally(() => {
@@ -54,10 +59,11 @@ export function useOverview(range: {
     return () => {
       active = false;
     };
-  }, [startMs, endMs, modelHashes, refreshVersion, revision]);
+  }, [startMs, endMs, modelHashes, refreshVersion, revision, enabled, epoch]);
   return {
-    overview: overview ?? empty,
-    loaded: overview !== null,
+    overview: state?.overview ?? empty,
+    loaded: state !== null,
+    currentEpochLoaded: state?.epoch === epoch,
     busy
   };
 }

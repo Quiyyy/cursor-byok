@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useKeepAliveContext } from "keepalive-for-react";
+import { api } from "../../shared/api";
 import { CallTable } from "./CallTable";
 import { PageContent } from "../../shell/layout/PageContent";
 import { callsStore, useCallsStore } from "./state";
@@ -12,10 +14,16 @@ import { refreshLineIcon, searchIcon } from "../../shared/ui/icons";
 import controls from "../../shared/ui/Controls.module.scss";
 import { CallDetailDialog } from "./CallDetailDialog";
 
-const CALL_REFRESH_INTERVAL_MS = 2_000;
+const SSE_REFRESH_DEBOUNCE_MS = 200;
+const FALLBACK_IDLE_POLL_MS = 15_000;
+const FALLBACK_RUNNING_POLL_MS = 3_000;
 
 export function CallsPage() {
+  const keepAlive = useKeepAliveContext();
+  const isPageActive = keepAlive._cacheKey ? keepAlive.active : true;
   const { calls, loaded, error } = useCallsStore();
+  const hasRunningCallsRef = useRef(false);
+  hasRunningCallsRef.current = calls.some((call) => call.status === "running");
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [showFilters, setShowFilters] = useState(false);
@@ -26,24 +34,125 @@ export function CallsPage() {
     && `${call.display_name} ${call.model_id} ${call.error_message ?? ""} ${call.call_id}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
 
   useEffect(() => {
+    if (!isPageActive) return;
+
     let disposed = false;
+    let eventSource: EventSource | null = null;
+    let debounceTimer: number | null = null;
+    let fallbackTimer: number | null = null;
+    let sseDisconnected = false;
+
+    const clearDebounceTimer = () => {
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer);
+        debounceTimer = null;
+      }
+    };
+
+    const clearFallbackTimer = () => {
+      if (fallbackTimer !== null) {
+        window.clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+    };
+
+    const closeEventSource = () => {
+      if (eventSource) {
+        eventSource.close();
+        eventSource = null;
+      }
+    };
+
     const refreshCalls = () => {
       if (!disposed && document.visibilityState === "visible") {
         void callsStore.refreshCalls();
       }
     };
 
-    refreshCalls();
-    const interval = window.setInterval(refreshCalls, CALL_REFRESH_INTERVAL_MS);
-    window.addEventListener("focus", refreshCalls);
-    document.addEventListener("visibilitychange", refreshCalls);
+    const scheduleDebouncedRefresh = () => {
+      if (disposed || document.visibilityState !== "visible" || debounceTimer !== null) return;
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        refreshCalls();
+      }, SSE_REFRESH_DEBOUNCE_MS);
+    };
+
+    const scheduleFallbackPoll = () => {
+      if (disposed || !sseDisconnected || document.visibilityState !== "visible" || fallbackTimer !== null) return;
+      const delay = hasRunningCallsRef.current ? FALLBACK_RUNNING_POLL_MS : FALLBACK_IDLE_POLL_MS;
+      fallbackTimer = window.setTimeout(() => {
+        fallbackTimer = null;
+        if (disposed || !sseDisconnected || document.visibilityState !== "visible") return;
+        refreshCalls();
+        scheduleFallbackPoll();
+      }, delay);
+    };
+
+    const connectEvents = () => {
+      if (disposed || document.visibilityState !== "visible") return;
+      if (typeof EventSource !== "function") {
+        sseDisconnected = true;
+        scheduleFallbackPoll();
+        return;
+      }
+      if (eventSource && eventSource.readyState !== EventSource.CLOSED) return;
+      closeEventSource();
+      const next = new EventSource(api.callsEventsUrl());
+      eventSource = next;
+      next.addEventListener("open", () => {
+        if (disposed || eventSource !== next) return;
+        const wasDisconnected = sseDisconnected;
+        sseDisconnected = false;
+        clearFallbackTimer();
+        if (wasDisconnected) refreshCalls();
+      });
+      next.addEventListener("calls", () => {
+        if (disposed || eventSource !== next) return;
+        scheduleDebouncedRefresh();
+      });
+      next.addEventListener("error", () => {
+        if (disposed || eventSource !== next) return;
+        sseDisconnected = true;
+        if (next.readyState === EventSource.CLOSED) {
+          closeEventSource();
+        }
+        scheduleFallbackPoll();
+      });
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        connectEvents();
+        refreshCalls();
+      } else {
+        clearDebounceTimer();
+        clearFallbackTimer();
+        closeEventSource();
+      }
+    };
+
+    const handleFocus = () => {
+      if (document.visibilityState === "visible") {
+        connectEvents();
+        refreshCalls();
+      }
+    };
+
+    if (document.visibilityState === "visible") {
+      connectEvents();
+      refreshCalls();
+    }
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
       disposed = true;
-      window.clearInterval(interval);
-      window.removeEventListener("focus", refreshCalls);
-      document.removeEventListener("visibilitychange", refreshCalls);
+      clearDebounceTimer();
+      clearFallbackTimer();
+      closeEventSource();
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, []);
+  }, [isPageActive]);
 
   const emptyText = !loaded && !error
     ? t("正在加载调用记录…")

@@ -44,7 +44,10 @@ impl Store {
             .await?;
         transaction.commit().await?;
         self.reclaim_statistics_space().await?;
-        self.statistics_storage().await
+        let stats = self.statistics_storage().await?;
+        drop(_write);
+        self.notify_calls_changed();
+        Ok(stats)
     }
 
     async fn reclaim_statistics_space(&self) -> Result<()> {

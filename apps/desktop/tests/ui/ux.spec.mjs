@@ -352,3 +352,193 @@ test("overview matches the preview navigation and chart layout at both desktop s
     expect(Math.abs(heading.y + heading.height / 2 - legend.y - legend.height / 2)).toBeLessThan(2);
   }
 });
+
+test("calls page refreshes via SSE without 2-second idle polling", async ({ page, app }) => {
+  const errors = [];
+  page.on("pageerror", error => errors.push(String(error)));
+  page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
+
+  const releaseUpstream = Promise.withResolvers();
+  const upstreamHit = Promise.withResolvers();
+  const upstream = createServer((request, response) => {
+    request.resume();
+    upstreamHit.resolve();
+    void releaseUpstream.promise.then(() => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end([
+        { type: "response.output_text.delta", delta: "ok" },
+        { type: "response.completed", response: { status: "completed", output: [] } },
+      ].map(event => `data: ${JSON.stringify(event)}\n\n`).join(""));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
+
+  try {
+    const updated = await app.api.put(`/__byok-api__/api/models/${app.model.model_hash}`, {
+      data: { ...app.model, base_url: `http://127.0.0.1:${upstream.address().port}/v1` },
+    });
+    expect(updated.ok(), await updated.text()).toBeTruthy();
+    const updatedModel = await updated.json();
+
+    let listRequests = 0;
+    let sseRequests = 0;
+    page.on("request", request => {
+      const url = new URL(request.url());
+      if (url.pathname === "/__byok-api__/api/llm-calls") listRequests += 1;
+      if (url.pathname === "/__byok-api__/api/llm-calls/events") sseRequests += 1;
+    });
+
+    await page.goto(`${app.origin}/__byok-api__/#/calls`);
+    await expect(page.getByText("暂无调用记录", { exact: true })).toBeVisible();
+    await expect.poll(() => sseRequests).toBeGreaterThanOrEqual(1);
+    const baselineRequests = listRequests;
+
+    // Wait longer than the legacy 2-second polling interval while idle; SSE must not poll.
+    await page.waitForTimeout(2_600);
+    expect(listRequests).toBe(baselineRequests);
+
+    // Trigger a live call on the server; CallsPage must update automatically via SSE.
+    const testCallPromise = app.api.post(`/__byok-api__/api/models/${updatedModel.model_hash}/test/sse-live-1`);
+    await upstreamHit.promise;
+    await expect(page.getByText("进行中", { exact: true })).toBeVisible();
+
+    releaseUpstream.resolve();
+    const testCallResponse = await testCallPromise;
+    expect(testCallResponse.ok(), await testCallResponse.text()).toBeTruthy();
+    await expect(page.getByText("成功", { exact: true })).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally {
+    releaseUpstream.resolve();
+    upstream.closeAllConnections();
+    await new Promise((resolve, reject) => upstream.close(error => error ? reject(error) : resolve()));
+  }
+});
+
+test("home page keeps default charts visible and skips redundant unfiltered overview queries", async ({ page, app }) => {
+  const errors = [];
+  page.on("pageerror", error => errors.push(String(error)));
+  page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
+
+  const overviewRequests = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname === "/__byok-api__/api/overview") {
+      overviewRequests.push({ hasQuery: url.search.length > 0, bucketMs: url.searchParams.get("bucket_ms") });
+    }
+  });
+
+  // Case 1: onboarding dismissed skips unfiltered full-history query while rendering default charts.
+  await page.goto(`${app.origin}/__byok-api__/#/models`);
+  await page.evaluate(() => localStorage.setItem("byok.onboarding.dismissed", "1"));
+  overviewRequests.length = 0;
+  await page.goto(`${app.origin}/__byok-api__/#/`);
+  await expect(page.getByRole("region", { name: "调用统计", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Token 用量", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "活跃度", exact: true })).toBeVisible();
+  await expect(page.locator("[aria-label='过去一年的 Token 用量日历'] canvas")).toBeVisible();
+  await expect.poll(() => overviewRequests.some(req => req.hasQuery && !req.bucketMs)).toBeTruthy();
+  await expect.poll(() => overviewRequests.some(req => req.bucketMs === "86400000")).toBeTruthy();
+  expect(overviewRequests.filter(req => !req.hasQuery)).toHaveLength(0);
+
+  // Case 2: onboarding not dismissed, but filtered 30d overview already proves a successful call.
+  const upstream = createServer((request, response) => {
+    request.resume();
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end([
+      { type: "response.output_text.delta", delta: "ok" },
+      { type: "response.completed", response: { status: "completed", output: [] } },
+    ].map(event => `data: ${JSON.stringify(event)}\n\n`).join(""));
+  });
+  await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
+  try {
+    const updated = await app.api.put(`/__byok-api__/api/models/${app.model.model_hash}`, {
+      data: { ...app.model, base_url: `http://127.0.0.1:${upstream.address().port}/v1` },
+    });
+    expect(updated.ok(), await updated.text()).toBeTruthy();
+    const updatedModel = await updated.json();
+    const callRes = await app.api.post(`/__byok-api__/api/models/${updatedModel.model_hash}/test/home-unfiltered-skip`);
+    expect(callRes.ok(), await callRes.text()).toBeTruthy();
+
+    await page.route("**/api/harness/cursor/status", route => route.fulfill({
+      json: { ca: "ready", integration: "disabled", settings_applied: false },
+    }));
+    await page.evaluate(() => localStorage.removeItem("byok.onboarding.dismissed"));
+    overviewRequests.length = 0;
+    await page.reload();
+    await expect(page.getByText("已验证", { exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Token 用量", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "活跃度", exact: true })).toBeVisible();
+    expect(overviewRequests.filter(req => !req.hasQuery)).toHaveLength(0);
+    expect(errors).toEqual([]);
+  } finally {
+    upstream.closeAllConnections();
+    await new Promise((resolve, reject) => upstream.close(error => error ? reject(error) : resolve()));
+  }
+});
+
+test("lazy kept-alive routes preserve state, lazy-load settings categories, and re-render home charts cleanly", async ({ page, app }) => {
+  const errors = [];
+  page.on("pageerror", error => errors.push(String(error)));
+  page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
+
+  const settingsApiPaths = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith("/__byok-api__/api/settings/")) {
+      settingsApiPaths.push(url.pathname);
+    }
+  });
+
+  await page.addInitScript(() => localStorage.setItem("byok.onboarding.dismissed", "1"));
+  await page.goto(`${app.origin}/__byok-api__/#/`);
+  await expect(page.getByRole("heading", { name: "Token 用量", exact: true })).toBeVisible();
+  await expect(page.locator("[aria-label='过去一年的 Token 用量日历'] canvas")).toBeVisible();
+
+  // Mutate HomePage state before navigating away.
+  await page.getByRole("radio", { name: "7 天", exact: true }).click();
+  await expect(page.getByRole("radio", { name: "7 天", exact: true })).toBeChecked();
+
+  // Navigate to lazy CallsPage and mutate filter state.
+  await page.getByRole("link", { name: "调用", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "调用", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "筛选", exact: true }).click();
+  const searchInput = page.getByRole("textbox", { name: "搜索模型、错误或调用 ID", exact: true });
+  await searchInput.fill("keepalive-filter-token");
+
+  // Wait past keepalive-for-react's 200ms Activity hide delay so HomePage disposes canvas instances.
+  await page.waitForTimeout(350);
+
+  // Navigate to lazy SettingsPage and verify category-specific endpoints are deferred until visited.
+  settingsApiPaths.length = 0;
+  await page.getByRole("link", { name: "设置", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "设置", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "通用", exact: true })).toHaveAttribute("aria-current", "page");
+  await page.waitForTimeout(150);
+  expect(settingsApiPaths).not.toContain("/__byok-api__/api/settings/storage/statistics");
+  expect(settingsApiPaths).not.toContain("/__byok-api__/api/settings/proxy");
+  expect(settingsApiPaths).not.toContain("/__byok-api__/api/settings/tab");
+
+  await page.getByRole("button", { name: "网络", exact: true }).click();
+  await expect.poll(() => settingsApiPaths.includes("/__byok-api__/api/settings/proxy")).toBeTruthy();
+  await expect.poll(() => settingsApiPaths.includes("/__byok-api__/api/settings/tab")).toBeTruthy();
+
+  await page.getByRole("button", { name: "数据", exact: true }).click();
+  await expect.poll(() => settingsApiPaths.includes("/__byok-api__/api/settings/storage/statistics")).toBeTruthy();
+
+  // Return to CallsPage and verify filter state survived KeepAlive.
+  await page.getByRole("link", { name: "调用", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "搜索模型、错误或调用 ID", exact: true })).toHaveValue("keepalive-filter-token");
+
+  // Return to HomePage and verify both filter state and re-initialized canvases render cleanly.
+  await page.getByRole("link", { name: "概览", exact: true }).click();
+  await expect(page.getByRole("radio", { name: "7 天", exact: true })).toBeChecked();
+  const tokenCanvas = page.getByRole("heading", { name: "Token 用量", exact: true }).locator("xpath=ancestor::section[1]").locator("canvas").first();
+  const calendarCanvas = page.locator("[aria-label='过去一年的 Token 用量日历'] canvas").first();
+  await expect(tokenCanvas).toBeVisible();
+  await expect(calendarCanvas).toBeVisible();
+  await expect.poll(async () => {
+    const [a, b] = await Promise.all([tokenCanvas.boundingBox(), calendarCanvas.boundingBox()]);
+    return Boolean(a && b && a.width > 100 && a.height > 40 && b.width > 100 && b.height > 40);
+  }).toBeTruthy();
+  expect(errors).toEqual([]);
+});
