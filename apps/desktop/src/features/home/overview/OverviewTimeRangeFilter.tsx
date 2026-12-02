@@ -13,13 +13,15 @@ import styles from "./OverviewTimeRangeFilter.module.scss";
 export type OverviewRangePreset = "ten-minutes" | "hour" | "today" | "day" | "week" | "month" | "calendar-month" | "custom";
 export type QuickPreset = "four-hours" | "twenty-four-hours";
 
-export function OverviewTimeRangeFilter({ value, quick, customOpen, customStart, customEnd, modelOptions, selectedModels, busy, onSelect, onQuickSelect, onCustomOpenChange, onCustomStartChange, onCustomEndChange, onSelectedModelsChange, onCustomApply, onRefresh }: {
+export function OverviewTimeRangeFilter({ value, quick, customOpen, customStart, customEnd, modelOptions, loadingModels, onOpenModels, selectedModels, busy, onSelect, onQuickSelect, onCustomOpenChange, onCustomStartChange, onCustomEndChange, onSelectedModelsChange, onCustomApply, onRefresh }: {
   value: OverviewRangePreset;
   quick: QuickPreset | null;
   customOpen: boolean;
   customStart: string;
   customEnd: string;
   modelOptions: ModelSelectOption[];
+  loadingModels: boolean;
+  onOpenModels: () => void;
   selectedModels: string[];
   busy: boolean;
   onSelect: (value: Exclude<OverviewRangePreset, "custom">) => void;
@@ -86,7 +88,7 @@ export function OverviewTimeRangeFilter({ value, quick, customOpen, customStart,
       aria-pressed={!presets.some((preset) => preset.value === value)}
       onClick={() => onCustomOpenChange(!customOpen)}
     ><Icon icon={calendarIcon} size="1.1em" /></button></TooltipTrigger>
-    <ModelSelect compact mode="multiple" label={t("模型")} value={selectedModels} options={modelOptions} onChange={onSelectedModelsChange} />
+    <ModelSelect compact mode="multiple" label={t("模型")} value={selectedModels} options={modelOptions} loading={loadingModels} onOpen={onOpenModels} onChange={onSelectedModelsChange} />
     {customOpen && createPortal(<div
       id={popoverId}
       ref={popover}

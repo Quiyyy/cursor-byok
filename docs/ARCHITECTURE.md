@@ -257,7 +257,7 @@ Cloud Code 会根据客户端 User-Agent 中的版本和构建号决定模型可
 
 ## 管理界面状态与请求配置
 
-`features/models/state.ts`、`plugins/state.ts`、`cursor/state.ts`、`calls/state.ts`、`settings/state.ts` 各自持有业务快照和操作。`shell/refresh.ts` 只负责启动加载和当前页面刷新；独立功能失败不阻止其他快照更新。模型保存只刷新模型相关数据，接管状态刷新独立执行。首页统计由 `features/home/useOverview.ts` 按当前时间和模型筛选请求；模型选项复用 `configuredModelOptions`。
+`shell/refresh.ts` 按当前页面加载业务快照，接管开关独立读取状态。概览和 Commit 设置通过 `/api/model-options` 读取已配置模型的选项，保留服务商分组、图标及稳定 ID。此查询只读取插件定义和已保存的目录；账号展示与凭据准备由插件操作触发。首页统计仍由 `features/home/useOverview.ts` 按时间与模型筛选请求。
 
 API 模型与账号模型的身份、上下文覆盖及服务商声明统一经 `configured_models.rs` 解析，Cursor 目录、原生网关与管理接口分别编码各自响应。服务商凭据不进入该元数据视图。
 

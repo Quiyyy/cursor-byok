@@ -26,12 +26,7 @@ pub struct ConfiguredModel {
 
 impl ConfiguredModel {
     fn api(model: ModelConfig) -> Self {
-        let source = model.group_name.clone().unwrap_or_else(|| {
-            url::Url::parse(&model.base_url)
-                .ok()
-                .and_then(|url| url.host_str().map(str::to_owned))
-                .unwrap_or_else(|| model.base_url.clone())
-        });
+        let source = model::api_model_source(model.group_name.as_deref(), &model.base_url);
         Self {
             external_id: format!("{source}/{}", model.model_id),
             protocol: model.provider_type(),
@@ -88,6 +83,17 @@ impl ConfiguredModel {
 }
 
 pub async fn list(store: &Store, plugins: Option<&PluginRegistry>) -> Result<Vec<ConfiguredModel>> {
+    let accounts = match plugins {
+        Some(plugins) => plugins.configured_models().await,
+        None => Vec::new(),
+    };
+    list_with_accounts(store, accounts).await
+}
+
+pub(crate) async fn list_with_accounts(
+    store: &Store,
+    accounts: Vec<PluginModelDescriptor>,
+) -> Result<Vec<ConfiguredModel>> {
     let mut api = store.models().await?;
     api.sort_by(|a, b| {
         a.sort_order
@@ -96,10 +102,8 @@ pub async fn list(store: &Store, plugins: Option<&PluginRegistry>) -> Result<Vec
             .then_with(|| a.model_hash.cmp(&b.model_hash))
     });
     let mut models: Vec<_> = api.into_iter().map(ConfiguredModel::api).collect();
-    if let Some(plugins) = plugins {
-        for model in plugins.configured_models().await {
-            models.push(ConfiguredModel::account(store, model).await?);
-        }
+    for model in accounts {
+        models.push(ConfiguredModel::account(store, model).await?);
     }
     Ok(models)
 }

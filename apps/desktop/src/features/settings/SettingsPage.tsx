@@ -29,6 +29,7 @@ export function SettingsPage() {
   const { availableVersion } = useUpdateStore();
   const message = useMessage();
   const [category, setCategory] = useState<SettingsCategory>("general");
+  const [integrationsVisited, setIntegrationsVisited] = useState(false);
   const [proxyPort, setProxyPort] = useState(String(ports.proxy_port));
   const [servicePort, setServicePort] = useState(String(ports.service_port));
   const [editingPorts, setEditingPorts] = useState(false);
@@ -208,9 +209,11 @@ export function SettingsPage() {
       <div className={styles.group} hidden={category !== "general"}><GeneralSettings /></div>
       <div className={styles.group} hidden={category !== "about"}><AboutSettings /></div>
       <div className={styles.group} hidden={category !== "integrations"}>
+        {integrationsVisited && <>
         <ExternalApiSettingsCard servicePort={ports.service_port} />
         <CommitSettingsCard />
         <CursorUpdateSettingsCard />
+        </>}
       </div>
       <div className={styles.group} hidden={category !== "network"}>
         <TabSettingsCard settings={tabSettings} draft={tabDraft} editing={editingTab} saving={savingTab} onDraftChange={setTabDraft} onEdit={editTab} onCancel={cancelTabEdit} onSave={() => void saveTab()} />
@@ -330,7 +333,10 @@ export function SettingsPage() {
     <PageContent title={t("设置")} sections={[{ key: "settings", estimatedHeight: 650, content }]} />
     <nav className={styles.nav} aria-label={t("设置分类")}>
       {categories.map(({ id, label }) => <button key={id} type="button" className={styles.navItem}
-        aria-current={category === id ? "page" : undefined} onClick={() => setCategory(id)}>
+        aria-current={category === id ? "page" : undefined} onClick={() => {
+          if (id === "integrations") setIntegrationsVisited(true);
+          setCategory(id);
+        }}>
         {label}{id === "about" && availableVersion && <span className={styles.dot} aria-label={t("有可用更新")} />}
       </button>)}
     </nav>

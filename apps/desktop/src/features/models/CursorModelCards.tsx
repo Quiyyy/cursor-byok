@@ -1,7 +1,7 @@
 import type { IconifyIcon } from "@iconify/react/offline";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Sortable from "sortablejs";
-import type { Model, ModelSettings, PluginModelDescriptor } from "../../shared/api";
+import type { Model, ModelSettings, AccountModelRow } from "../../shared/api";
 import { InlineContextWindow } from "./InlineContextWindow";
 import { Icon } from "../../shared/ui/Icon";
 import { chevronDownIcon, chevronRightIcon, claudeIcon, gripIcon, pencilIcon, playIcon, openAiIcon } from "../../shared/ui/icons";
@@ -23,7 +23,7 @@ export type CursorModelGroup = {
 
 type CursorModelCardsProps = {
   models: Model[];
-  pluginModels: PluginModelDescriptor[];
+  pluginModels: AccountModelRow[];
   grouping: CursorModelGrouping;
   disabled: boolean;
   testingModelHashes: Set<string>;
@@ -40,8 +40,8 @@ type CursorModelCardsProps = {
   onSetDefault: (id: string) => void;
   onDuplicate: (model: Model) => void;
   onDelete: (model: Model) => void;
-  onTestPluginModel: (model: PluginModelDescriptor) => void;
-  onPluginSettings: (model: PluginModelDescriptor) => void;
+  onTestPluginModel: (model: AccountModelRow) => void;
+  onPluginSettings: (model: AccountModelRow) => void;
   onReorder: (modelHashes: string[]) => void;
   onGroupSettings: (group: CursorModelGroup) => void;
 };
@@ -122,8 +122,8 @@ export function CursorModelCards(props: CursorModelCardsProps & { sortable?: boo
   </div>;
 }
 
-function pluginGroups(models: PluginModelDescriptor[]) {
-  const groups: { pluginId: string; providerId: string; pluginName: string; icon: string; models: PluginModelDescriptor[] }[] = [];
+function pluginGroups(models: AccountModelRow[]) {
+  const groups: { pluginId: string; providerId: string; pluginName: string; icon: string; models: AccountModelRow[] }[] = [];
   for (const model of models) {
     let group = groups.find((candidate) => candidate.pluginId === model.pluginId && candidate.providerId === model.providerId);
     if (!group) {
@@ -208,7 +208,7 @@ function ModelListRow({ model, disabled, testing, result, onTest, onEdit, contex
 }
 
 function PluginModelRow({ model, disabled, testing, result, onTest, contextControl, defaultControl }: {
-  model: PluginModelDescriptor;
+  model: AccountModelRow;
   disabled: boolean;
   testing: boolean;
   result: CursorModelTestState | undefined;

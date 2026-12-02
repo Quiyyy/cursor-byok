@@ -2,6 +2,14 @@ import type { CommitPromptLocale, Locale } from "../i18n/runtime";
 
 export type ModelType = "openai" | "anthropic";
 
+export type ModelChoices = {
+  models: (Pick<Model, "model_hash" | "model_id" | "display_name" | "type"> & { group: string })[];
+  providers: {
+    pluginId: string; providerId: string; pluginName: string; displayName: PluginLocalizedText; icon: string;
+    models: { id: string; modelId: string; label: string }[];
+  }[];
+};
+
 export interface Model {
   model_hash: string;
   sort_order: number;
@@ -367,10 +375,7 @@ export interface PluginImportResult {
   modelSyncError: string | null;
 }
 
-export function configuredPluginModels(plugins: PluginDescriptor[]): PluginModelDescriptor[] {
-  return plugins.flatMap((plugin) =>
-    plugin.providers.flatMap((provider) => provider.configured ? provider.models.filter((model) => model.enabled) : []));
-}
+export type AccountModelRow = Pick<PluginModelDescriptor, "id" | "modelId" | "displayName" | "pluginId" | "providerId" | "pluginName" | "icon">;
 
 export interface OverviewMetrics {
   llm_calls: number;
@@ -472,6 +477,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  modelChoices: () => request<ModelChoices>("/model-options"),
   models: () => request<Model[]>("/models"),
   createModels: (models: ModelInput[]) => request<Model[]>("/models", { method: "POST", body: JSON.stringify({ models }) }),
   reorderModels: (modelHashes: string[]) => request<Model[]>("/models/order", { method: "PUT", body: JSON.stringify({ model_hashes: modelHashes }) }),

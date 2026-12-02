@@ -67,14 +67,18 @@ test("feature failures are isolated and model mutations never query takeover", a
   };
   const server = await createServer({root:fileURLToPath(new URL("../",import.meta.url)),configFile:false,server:{middlewareMode:true,watch:null},appType:"custom"});
   try {
-    const {initializeApp} = await server.ssrLoadModule("/src/shell/refresh.ts");
+    const {initializeApp,refreshPage} = await server.ssrLoadModule("/src/shell/refresh.ts");
     const {modelsStore} = await server.ssrLoadModule("/src/features/models/state.ts");
     const {pluginsStore} = await server.ssrLoadModule("/src/features/plugins/state.ts");
     const {cursorStore} = await server.ssrLoadModule("/src/features/cursor/state.ts");
     await initializeApp();
+    assert.deepEqual(requests,["/harness/cursor/status"]);
+    await refreshPage("/models");
     assert.equal(modelsStore.getSnapshot().models.length,1);
     assert.equal(modelsStore.getSnapshot().error,null);
     assert.equal(cursorStore.getSnapshot().cursorHarness.integration,"disabled");
+    assert(!requests.includes("/plugins"));
+    await refreshPage("/providers");
     assert.match(pluginsStore.getSnapshot().error,/Synthetic plugin failure/);
     requests.length = 0;
     await modelsStore.createModels([]);
@@ -131,7 +135,7 @@ test("takeover has an accessible retry after an initial status failure", async (
   }
 });
 
-test("settings refresh recovers model choices without querying takeover", async () => {
+test("settings retry recovers model choices without requesting account details or takeover", async () => {
   const originals = Object.fromEntries(["fetch","localStorage","window","document","t"].map(key=>[key,globalThis[key]]));
   const timers = new Set();
   globalThis.localStorage = {getItem:()=>null};
@@ -140,13 +144,12 @@ test("settings refresh recovers model choices without querying takeover", async 
   globalThis.t = text=>text;
   const requests = [];
   const model = {model_hash:"saved-model",model_id:"model",display_name:"Saved model"};
-  const plugin = {id:"saved-plugin",providers:[]};
   let failing = true;
   globalThis.fetch = async (url, options = {}) => {
     const path = new URL(String(url),"http://127.0.0.1").pathname.replace("/__byok-api__/api","");
     requests.push({path,method:options.method??"GET"});
-    if (failing && ["/models","/plugins"].includes(path)) return Response.json({message:"Temporary catalog failure"},{status:503});
-    const body = path === "/models" ? [model] : path === "/plugins" ? [plugin]
+    if (failing && path === "/model-options") return Response.json({message:"Temporary catalog failure"},{status:503});
+    const body = path === "/model-options" ? {models:[model],providers:[]}
       : path === "/plugins/runtime" ? {state:"ready"}
       : path === "/settings/cursor-model" ? {model_id:"",updated_at_ms:0}
       : path === "/harness/cursor/status" ? {ca:"ready",integration:"disabled"} : {};
@@ -155,18 +158,16 @@ test("settings refresh recovers model choices without querying takeover", async 
   const server = await createServer({root:fileURLToPath(new URL("../",import.meta.url)),configFile:false,server:{middlewareMode:true,watch:null},appType:"custom"});
   try {
     const {initializeApp,refreshPage} = await server.ssrLoadModule("/src/shell/refresh.ts");
-    const {modelsStore} = await server.ssrLoadModule("/src/features/models/state.ts");
-    const {pluginsStore} = await server.ssrLoadModule("/src/features/plugins/state.ts");
+    const {modelChoices,refreshModelChoices} = await server.ssrLoadModule("/src/features/models/choices.ts");
     await initializeApp();
-    assert.equal(modelsStore.getSnapshot().models.length,0);
-    assert.equal(pluginsStore.getSnapshot().plugins.length,0);
+    await refreshModelChoices();
+    assert.match(modelChoices.getSnapshot().error,/Temporary catalog failure/);
     failing = false;
     requests.length = 0;
     await refreshPage("/settings");
-    assert.deepEqual(modelsStore.getSnapshot().models,[model]);
-    assert.deepEqual(pluginsStore.getSnapshot().plugins,[plugin]);
-    assert.equal(modelsStore.getSnapshot().error,null);
-    assert.equal(pluginsStore.getSnapshot().error,null);
+    assert.deepEqual(modelChoices.getSnapshot().catalog.models,[model]);
+    assert.equal(modelChoices.getSnapshot().error,null);
+    assert(!requests.some(request=>["/models","/plugins","/model-settings"].includes(request.path)));
     assert(requests.some(request=>request.path==="/settings/ports"));
     assert(requests.every(request=>request.method==="GET" && !request.path.startsWith("/harness/")));
   } finally {

@@ -262,6 +262,28 @@ test("overview toolbar model filter applies directly to range and annual activit
   await expect.poll(() => overviewQueries.some(params => params.get("model_hashes") === expectedHashes && params.get("bucket_ms") === "86400000")).toBeTruthy();
 });
 
+test("the home model filter works without loading management pages or account details", async ({ page, app }) => {
+  const paths = [];
+  await page.addInitScript(() => localStorage.setItem("byok.onboarding.dismissed", "1"));
+  page.on("request", req => paths.push(new URL(req.url()).pathname.replace("/__byok-api__/api", "")));
+  await page.goto(app.origin + "/__byok-api__/#/");
+  await expect(page.getByRole("heading", { name: "Token 用量", exact: true })).toBeVisible();
+  expect(paths).not.toContain("/model-options");
+  await page.getByRole("button", { name: /^筛选项：模型，/ }).click();
+  await expect(page.getByRole("option", { name: /Acceptance model/ })).toBeVisible();
+  expect(paths).toContain("/model-options");
+  await page.keyboard.press("Escape");
+  for (const detail of ["/plugins", "/plugins/runtime", "/models", "/model-settings", "/settings/cursor-model", "/settings/ports", "/settings/observability"]) {
+    expect(paths).not.toContain(detail);
+  }
+  await page.getByRole("link", { name: "模型", exact: true }).click();
+  await expect(page.getByText("Acceptance model", { exact: true }).first()).toBeVisible();
+  expect(paths).toContain("/settings/cursor-model");
+  expect(paths).not.toContain("/plugins");
+  await page.getByRole("link", { name: "插件", exact: true }).click();
+  await expect.poll(() => paths.includes("/plugins/runtime")).toBe(true);
+});
+
 test("calls table fits inside 820x558 without clipping and supports source filter, row click, and settings jump", async ({ page, app }) => {
   await page.setViewportSize({ width: 820, height: 558 });
   const sampleCall = {

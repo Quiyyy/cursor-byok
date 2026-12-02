@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { IconifyIcon } from "@iconify/react/offline";
 import KeepAliveRouteOutlet from "keepalive-for-react-router";
 import { NavLink, useLocation } from "react-router-dom";
@@ -9,7 +9,8 @@ import { Icon } from "../shared/ui/Icon";
 import { TooltipTrigger } from "../shared/ui/TooltipTrigger";
 import { callsIcon, gearIcon, helpIcon, modelsIcon, overviewIcon, pluginsIcon } from "../shared/ui/icons";
 import { useMessage } from "../shared/ui/message";
-import { refreshPage } from "./refresh";
+import { initializeApp, refreshPage } from "./refresh";
+import { modelChoices } from "../features/models/choices";
 import { invalidateOverview } from "../features/home/useOverview";
 import { useModelsStore } from "../features/models/state";
 import { usePluginsStore } from "../features/plugins/state";
@@ -42,9 +43,18 @@ export function AppLayout() {
   const { error: modelError } = useModelsStore();
   const { error: pluginError } = usePluginsStore();
   const { error: settingsError } = useSettingsStore();
-  const retryVisible = (location.pathname === "/settings" && (modelError || pluginError || settingsError))
-    || (location.pathname === "/models" && modelError) || (location.pathname === "/providers" && pluginError);
+  const { error: choicesError } = modelChoices.useSnapshot();
+  const retryVisible = (location.pathname === "/settings" && (choicesError || settingsError))
+    || (location.pathname === "/models" && (modelError || choicesError)) || (location.pathname === "/providers" && pluginError);
   const lastFocusRefresh = useRef(Date.now());
+  const visited = useRef(new Set<string>());
+  useEffect(() => { void initializeApp(); }, []);
+  useLayoutEffect(() => {
+    const path = location.pathname;
+    if (path === "/calls" || visited.current.has(path)) return;
+    visited.current.add(path);
+    void refreshPage(path);
+  }, [location.pathname]);
   const pages: { path: string; label: string; icon: IconifyIcon }[] = [
     { path: "/", label: t("概览"), icon: overviewIcon },
     { path: "/calls", label: t("调用"), icon: callsIcon },

@@ -44,14 +44,12 @@ async function perform(task: () => Promise<void>) {
 }
 export const settingsStore = {
   getSnapshot: state.getSnapshot,
+  refreshPorts: () => perform(async () => update({ ports: await api.ports() })),
+  refreshPricing: () => perform(async () => update({ pricing: await api.pricingSettings() })),
   async refresh() {
     await Promise.all([perform(async () => update({
       detailed: (await api.observability()).detailed
-    })), perform(async () => update({
-      ports: await api.ports()
-    })), perform(async () => update({
-      pricing: await api.pricingSettings()
-    }))]);
+    })), settingsStore.refreshPorts(), settingsStore.refreshPricing()]);
   },
   async updateDetailed(detailed: boolean) {
     await perform(async () => update(await api.setObservability(detailed)));

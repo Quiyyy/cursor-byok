@@ -16,6 +16,7 @@ import type {
   TabSettings,
 } from "../shared/api";
 import { demoPlugins } from "./plugins";
+import { modelProviderName } from "../shared/utils/modelProvider";
 
 const API_ROOT = "/__byok-api__/api";
 const FIXED_NOW = Date.now();
@@ -133,6 +134,14 @@ export function installDemoApi() {
     const body = await readBody(input, init);
 
     if (path === "/models" && method === "GET") return json(models);
+    if (path === "/model-options") return json({
+      models: models.map(({ model_hash, model_id, display_name, type, ...model }) =>
+        ({ model_hash, model_id, display_name, type, group: modelProviderName(model) })),
+      providers: demoPlugins.flatMap(plugin => plugin.providers.filter(p => p.configured).map(p => ({
+        pluginId: plugin.id, providerId: p.id, pluginName: plugin.name, displayName: p.displayName, icon: plugin.icon,
+        models: p.models.filter(m => m.enabled).map(m => ({ id: m.id, modelId: m.modelId, label: m.displayName })),
+      }))),
+    });
     if (path === "/settings/cursor-model") {
       if (method === "PUT") cursorModelSettings = { model_id: (body as { model_id: string }).model_id, updated_at_ms: Date.now() };
       return json(cursorModelSettings);

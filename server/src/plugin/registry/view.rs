@@ -39,7 +39,7 @@ impl PluginRegistry {
                 .provider_models(plugin_id, provider)
                 .await
                 .unwrap_or_default();
-            let configured = self.provider_configured(entry, provider).await;
+            let configured = self.provider_configured(entry, provider, &stored).await;
             providers.push(PluginProviderDescriptor {
                 id: provider.id.clone(),
                 plugin_id: plugin_id.clone(),
@@ -162,18 +162,11 @@ impl PluginRegistry {
         &self,
         entry: &PluginEntry,
         provider: &ProviderDefinition,
+        models: &[StoredModel],
     ) -> bool {
         let plugin_id = &entry.manifest.id;
-        if provider.has_models {
-            let models = self
-                .inner
-                .state
-                .models(plugin_id, &provider.id)
-                .await
-                .unwrap_or_default();
-            if models.is_empty() {
-                return false;
-            }
+        if provider.has_models && models.is_empty() {
+            return false;
         }
         match &provider.resource_type {
             Some(resource_type) => !self

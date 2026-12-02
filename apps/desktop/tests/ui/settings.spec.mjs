@@ -71,7 +71,7 @@ test("settings refresh recovers the model picker after catalog failures", async 
   let failing = true;
   const failed = new Set();
   const recovered = new Set();
-  await page.route(/\/__byok-api__\/api\/(models|plugins)$/, async route => {
+  await page.route("**/__byok-api__/api/model-options", async route => {
     const resource = new URL(route.request().url()).pathname.split("/").at(-1);
     if (failing) {
       failed.add(resource);
@@ -85,7 +85,7 @@ test("settings refresh recovers the model picker after catalog failures", async 
   });
   await page.goto(`${app.origin}/__byok-api__/#/settings`);
   await page.getByRole("button", { name: "集成", exact: true }).click();
-  await expect.poll(() => failed.size).toBe(2);
+  await expect.poll(() => [...failed]).toEqual(["model-options"]);
   const commit = page.getByText("Commit 提交代码模型设置", { exact: true }).locator("xpath=ancestor::section[1]");
   await commit.getByRole("button", { name: "编辑", exact: true }).click();
   await commit.getByRole("button", { name: /^筛选项：生成模型，/ }).click();
@@ -96,7 +96,7 @@ test("settings refresh recovers the model picker after catalog failures", async 
   const harnessRequests = [];
   page.on("request", request => { if (request.url().includes("/harness/")) harnessRequests.push(request.url()); });
   await page.getByRole("button", { name: "刷新", exact: true }).click();
-  await expect.poll(() => recovered.size).toBe(2);
+  await expect.poll(() => [...recovered]).toEqual(["model-options"]);
   await commit.getByRole("button", { name: /^筛选项：生成模型，/ }).click();
   await page.getByRole("option", { name: /Acceptance model/ }).click();
   await commit.getByRole("button", { name: "保存", exact: true }).click();

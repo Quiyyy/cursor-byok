@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, configuredPluginModels, type Model, type ModelInput } from "../../shared/api";
+import { api, type Model, type ModelInput } from "../../shared/api";
 import { CursorModelCards, cursorModelGroups, type CursorModelGroup, type CursorModelGrouping } from "./CursorModelCards";
 import { CursorModelEditor, emptyCursorModelDraft, type CursorModelDraft } from "./CursorModelEditor";
 import { CursorModelTestResult, type CursorModelTestState } from "./CursorModelTestResult";
@@ -17,7 +17,8 @@ import { plusIcon, playIcon, searchIcon } from "../../shared/ui/icons";
 import { useMessage } from "../../shared/ui/message";
 import { TextTabs } from "../../shared/ui/TextTabs";
 import { PageActions } from "../../shell/PageActions";
-import { usePluginsStore } from "../plugins/state";
+import { refreshPage } from "../../shell/refresh";
+import { accountModelRows, modelChoices } from "./choices";
 import { cursorStore, useCursorStore } from "../cursor/state";
 import { modelsStore, useModelsStore } from "./state";
 
@@ -35,7 +36,7 @@ function readInitialGrouping(): CursorModelGrouping {
 
 export function CursorSettingsPage() {
   const { models, busy, saving: cursorBusy, error: modelsError, modelSettings, savingModelSettings, cursorModelSettings, savingCursorDefaultModel } = useModelsStore();
-  const { plugins } = usePluginsStore();
+  const { catalog, error: catalogError } = modelChoices.useSnapshot();
   const { cursorHarness } = useCursorStore();
   const defaultModelManual = cursorHarness?.capabilities?.defaultModel === false;
   const navigate = useNavigate();
@@ -69,7 +70,7 @@ export function CursorSettingsPage() {
       // Ignore storage access errors.
     }
   };
-  const pluginModels = configuredPluginModels(plugins);
+  const pluginModels = accountModelRows(catalog);
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const visibleModels = normalizedQuery
     ? models.filter((model) => `${model.display_name} ${model.model_id} ${model.group_name ?? ""} ${model.base_url}`.toLocaleLowerCase().includes(normalizedQuery))
@@ -317,11 +318,11 @@ export function CursorSettingsPage() {
   }, [message]);
 
   const list = testTargets.length === 0 ? (
-    busy ? <div className={styles.empty}><span>{t("正在加载模型…")}</span></div>
-      : modelsError ? <div className={styles.empty}>
+    busy || (!catalog && !catalogError) ? <div className={styles.empty}><span>{t("正在加载模型…")}</span></div>
+      : modelsError || catalogError ? <div className={styles.empty}>
         <strong>{t("加载模型失败")}</strong>
-        <span className={styles.error} role="alert">{modelsError}</span>
-        <Button onClick={() => void modelsStore.refresh()}>{t("重试")}</Button>
+        <span className={styles.error} role="alert">{modelsError || catalogError}</span>
+        <Button onClick={() => void refreshPage("/models")}>{t("重试")}</Button>
       </div>
       : <div className={styles.empty}>
         <strong>{t("还没有添加模型")}</strong>
