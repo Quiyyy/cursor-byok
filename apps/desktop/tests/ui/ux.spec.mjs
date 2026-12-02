@@ -764,6 +764,12 @@ test("calls page reconciles external DB changes without SSE events while visible
     detailed: false,
   };
 
+  const sseConnected = Promise.withResolvers();
+  page.on("response", response => {
+    if (new URL(response.url()).pathname === "/__byok-api__/api/llm-calls/events" && response.status() === 200) {
+      sseConnected.resolve();
+    }
+  });
   await page.route(/\/__byok-api__\/api\/llm-calls\?limit=200$/, async route => {
     listRequests += 1;
     await route.fulfill({ status: 200, json: externalCallVisible ? [externalCall] : [] });
@@ -771,12 +777,16 @@ test("calls page reconciles external DB changes without SSE events while visible
 
   await page.goto(`${app.origin}/__byok-api__/#/calls`);
   await expect(page.getByText("暂无调用记录", { exact: true })).toBeVisible();
-  await page.clock.fastForward(500);
+  await sseConnected.promise;
+  // Wait for both initial mount and post-open handshake refreshes to complete before mutating DB.
+  await expect.poll(() => listRequests).toBeGreaterThanOrEqual(2);
+  const requestsBeforeExternalWrite = listRequests;
 
   // Another server instance writes a call to shared SQLite without emitting on this SSE stream.
   externalCallVisible = true;
   await page.clock.fastForward(10_500);
   await expect(page.getByText("Cross-instance model", { exact: true })).toBeVisible();
+  expect(listRequests).toBeGreaterThan(requestsBeforeExternalWrite);
 
   // Switching away via KeepAlive must stop reconciliation completely.
   await page.getByRole("link", { name: "模型", exact: true }).click();
@@ -788,6 +798,7 @@ test("calls page reconciles external DB changes without SSE events while visible
 
 test("home page still shows quick start when first filtered overview fails", async ({ page, app }) => {
   let takeoverEnabled = false;
+  let failUnfiltered = false;
   let unfilteredRequests = 0;
 
   await page.route("**/api/harness/cursor/status", route => route.fulfill({
@@ -799,13 +810,20 @@ test("home page still shows quick start when first filtered overview fails", asy
       await route.fulfill({ status: 503, json: { message: "Filtered overview unavailable" } });
       return;
     }
-    if (!url.search) unfilteredRequests += 1;
+    if (!url.search) {
+      unfilteredRequests += 1;
+      if (failUnfiltered) {
+        await route.fulfill({ status: 503, json: { message: "Unfiltered overview unavailable" } });
+        return;
+      }
+    }
     const response = await route.fetch();
     await route.fulfill({ response });
   });
 
-  // Case 1: setup incomplete (takeover off) + first filtered overview fails -> quick start must render.
+  // Case 1: setup incomplete (takeover off) + first filtered overview fails -> unfiltered fallback runs and shows quick start.
   await page.goto(`${app.origin}/__byok-api__/#/`);
+  await expect.poll(() => unfilteredRequests).toBeGreaterThanOrEqual(1);
   await expect(page.getByText("快速开始", { exact: true })).toBeVisible();
   await expect(page.getByText("建议验证", { exact: true })).toBeVisible();
 
@@ -816,4 +834,12 @@ test("home page still shows quick start when first filtered overview fails", asy
   await expect.poll(() => unfilteredRequests).toBeGreaterThanOrEqual(1);
   await expect(page.getByText("快速开始", { exact: true })).toBeVisible();
   await expect(page.getByText("建议验证", { exact: true })).toBeVisible();
+
+  // Case 3: both filtered and unfiltered overview fail -> never fabricate onboarding state.
+  failUnfiltered = true;
+  unfilteredRequests = 0;
+  await page.reload();
+  await expect.poll(() => unfilteredRequests).toBeGreaterThanOrEqual(1);
+  await expect(page.getByText("Unfiltered overview unavailable", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("快速开始", { exact: true })).toHaveCount(0);
 });
