@@ -20,11 +20,10 @@ async fn wait_for_event_capacity(
     events: &mpsc::Sender<serde_json::Value>,
     space_available: &Notify,
     cancellation: &CancellationToken,
-) -> Result<usize> {
-    let min_available = STREAM_BACKPRESSURE_HEADROOM
-        .min(events.max_capacity() / 2)
+) -> Result<()> {
+    let min_available = STREAM_BACKPRESSURE_MIN_AVAILABLE
+        .min(events.max_capacity())
         .max(1);
-    let burst_reserve = STREAM_BURST_RESERVE.min(min_available / 2);
     loop {
         // Register before inspecting capacity so a concurrent consumer recv()
         // cannot wake between the capacity check and awaiting notification.
@@ -35,12 +34,8 @@ async fn wait_for_event_capacity(
         if cancellation.is_cancelled() || events.is_closed() {
             return Err(Error::Cancelled);
         }
-        let available = events.capacity();
-        if available >= min_available {
-            return Ok(
-                (available.saturating_sub(burst_reserve) / EVENTS_PER_LINE_HEADROOM)
-                    .clamp(1, MAX_STREAM_READ_LINES),
-            );
+        if events.capacity() >= min_available {
+            return Ok(());
         }
 
         tokio::select! {
@@ -75,6 +70,7 @@ impl HostContext {
             "network.fetch" => self.fetch(request_id, params).await,
             "network.stream.open" => self.stream_open(request_id, params).await,
             "network.stream.read" => self.stream_read(request_id, params).await,
+            "network.stream.backpressure" => self.stream_backpressure(request_id).await,
             "network.stream.close" => {
                 self.streams
                     .lock()
@@ -286,6 +282,18 @@ impl HostContext {
         }))
     }
 
+    async fn stream_backpressure(&self, request_id: &str) -> Result<serde_json::Value> {
+        let invocation = self.invocations.lock().await.get(request_id).cloned();
+        let Some(state) = invocation else {
+            return Err(Error::Cancelled);
+        };
+        let Some(events) = state.events.upgrade() else {
+            return Err(Error::Cancelled);
+        };
+        wait_for_event_capacity(&events, &state.space_available, &state.cancellation).await?;
+        Ok(serde_json::Value::Null)
+    }
+
     async fn stream_read(
         &self,
         request_id: &str,
@@ -300,21 +308,20 @@ impl HostContext {
             .cloned()
             .ok_or_else(|| Error::Protocol(format!("unknown plugin stream: {stream_id}")))?;
         let invocation = self.invocations.lock().await.get(request_id).cloned();
-        let (cancellation, max_lines) = match invocation {
+        let cancellation = match invocation {
             Some(state) => {
                 let Some(events) = state.events.upgrade() else {
                     self.streams.lock().await.remove(stream_id);
                     return Err(Error::Cancelled);
                 };
-                match wait_for_event_capacity(&events, &state.space_available, &state.cancellation)
-                    .await
+                if let Err(error) =
+                    wait_for_event_capacity(&events, &state.space_available, &state.cancellation)
+                        .await
                 {
-                    Ok(limit) => (state.cancellation.clone(), limit),
-                    Err(error) => {
-                        self.streams.lock().await.remove(stream_id);
-                        return Err(error);
-                    }
+                    self.streams.lock().await.remove(stream_id);
+                    return Err(error);
                 }
+                state.cancellation.clone()
             }
             None => {
                 self.streams.lock().await.remove(stream_id);
@@ -345,8 +352,9 @@ impl HostContext {
                 return Ok(serde_json::json!({ "lines": [], "done": true }));
             }
         }
-        // 把已就绪的行一并带走,减少往返,同时受该请求事件通道余量约束。
-        while lines.len() < max_lines {
+        // 把已就绪的行一并带走,减少往返;Worker 侧按实际发出事件数通过
+        // network.stream.backpressure 施加行间反压。
+        while lines.len() < MAX_STREAM_READ_LINES {
             match receiver.try_recv() {
                 Ok(Ok(line)) => lines.push(line),
                 Ok(Err(error)) => {

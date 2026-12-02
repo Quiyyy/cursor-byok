@@ -7,8 +7,10 @@ await import(Deno.args[0]);
 const plugin = __getRegisteredPlugin();
 const encoder = new TextEncoder();
 const writer = Deno.stdout.writable.getWriter();
+const BACKPRESSURE_CHECK_INTERVAL = 32;
 const pendingHost = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
 const controllers = new Map<string, AbortController>();
+const emittedSinceCheck = new Map<string, number>();
 let hostSequence = 0;
 // 事件与最终结果共用一条串行写队列,保证顺序。
 let writeQueue = Promise.resolve();
@@ -34,7 +36,19 @@ async function* streamLines(requestId: string, streamId: string): AsyncGenerator
         lines: string[];
         done: boolean;
       };
-      for (const line of chunk.lines) yield line;
+      // stream.read 已在宿主侧通过事件通道背压门控,从此批次重新计数。
+      if (emittedSinceCheck.has(requestId)) emittedSinceCheck.set(requestId, 0);
+      for (let index = 0; index < chunk.lines.length; index++) {
+        yield chunk.lines[index];
+        const emitted = emittedSinceCheck.get(requestId) ?? 0;
+        if (emitted >= BACKPRESSURE_CHECK_INTERVAL) {
+          emittedSinceCheck.set(requestId, 0);
+          // 批次末尾且流未结束时,下一轮 network.stream.read 会执行同样的宿主背压检查。
+          if (index + 1 < chunk.lines.length || chunk.done) {
+            await hostCall(requestId, "network.stream.backpressure", {});
+          }
+        }
+      }
       if (chunk.done) return;
     }
   } finally {
@@ -90,8 +104,12 @@ async function dispatch(message: { id: string; method: string; params?: JsonValu
     let result: unknown;
     switch (message.method) {
       case "provider.invoke": {
+        emittedSinceCheck.set(message.id, 0);
         const output = {
-          emit: (event: ModelEvent) => void send({ type: "event", id: message.id, event }),
+          emit: (event: ModelEvent) => {
+            emittedSinceCheck.set(message.id, (emittedSinceCheck.get(message.id) ?? 0) + 1);
+            void send({ type: "event", id: message.id, event });
+          },
         };
         result = await provider(params.providerId).invoke(
           {
@@ -198,6 +216,7 @@ async function dispatch(message: { id: string; method: string; params?: JsonValu
     }
   } finally {
     controllers.delete(message.id);
+    emittedSinceCheck.delete(message.id);
   }
 }
 

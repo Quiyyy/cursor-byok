@@ -341,9 +341,11 @@ impl Store {
         .fetch_optional(&self.pool)
         .await?;
         row.map(|row| {
+            let headers_json: String = row.try_get("headers_json")?;
+            let body_json: String = row.try_get("body_json")?;
             Ok(LlmCallRequest {
-                headers: serde_json::from_str(row.try_get("headers_json")?)?,
-                body: serde_json::from_str(row.try_get("body_json")?)?,
+                headers: parse_json_or_string(headers_json),
+                body: parse_json_or_string(body_json),
                 byte_count: row.try_get("byte_count")?,
             })
         })
@@ -601,6 +603,10 @@ impl<'de> Deserialize<'de> for RawRequestMetadata {
         }
         deserializer.deserialize_any(Visitor)
     }
+}
+
+fn parse_json_or_string(raw: String) -> serde_json::Value {
+    serde_json::from_str(&raw).unwrap_or(serde_json::Value::String(raw))
 }
 
 fn as_i64(value: Option<u64>) -> Option<i64> {
@@ -896,6 +902,90 @@ mod tests {
                     assert!(saved.is_none(), "{call_id}");
                 }
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn detailed_request_read_falls_back_to_string_for_lone_surrogate_and_deep_nesting() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::connect(&format!(
+            "sqlite://{}",
+            directory.path().join("test.db").display()
+        ))
+        .await
+        .unwrap();
+
+        let headers = serde_json::json!({ "content-type": "application/json" });
+        let lone_surrogate = r#"{"model":"gpt","reasoning_effort":"high","service_tier":"priority","messages":[{"content":"\uD800"}]}"#;
+        let deep_nesting = format!(
+            r#"{{"model":"gpt","reasoning":{{"effort":"medium"}},"messages":{}{}}}"#,
+            "[".repeat(160),
+            "]".repeat(160)
+        );
+        assert!(
+            serde_json::from_str::<serde_json::Value>(lone_surrogate).is_err(),
+            "test fixture must trigger serde_json Value surrogate error"
+        );
+        assert!(
+            serde_json::from_str::<serde_json::Value>(&deep_nesting).is_err(),
+            "test fixture must exceed serde_json Value recursion depth limit"
+        );
+
+        for (call_id, raw, expected_effort, expected_fast) in [
+            ("lone-surrogate", lone_surrogate, Some("high"), Some(true)),
+            (
+                "deep-nesting",
+                deep_nesting.as_str(),
+                Some("medium"),
+                Some(false),
+            ),
+        ] {
+            store
+                .start_llm_call(&NewLlmCall {
+                    call_id: call_id.into(),
+                    run_id: "run".into(),
+                    conversation_id: "conversation".into(),
+                    model_hash: "plugin:test/provider/model".into(),
+                    provider_type: ProviderType::Plugin,
+                    provider_url: "plugin://test/provider".into(),
+                    request_type: ProviderType::Plugin,
+                    request_url: "plugin://test/provider".into(),
+                    model_id: "model".into(),
+                    display_name: "Model".into(),
+                    reasoning_effort: None,
+                    fast: false,
+                    message_count: 1,
+                    tool_count: 0,
+                    detailed: true,
+                })
+                .await
+                .unwrap();
+            store
+                .record_llm_request_raw(call_id, &headers, Some(raw), true)
+                .await
+                .unwrap();
+
+            let summary = store.llm_call(call_id).await.unwrap().unwrap();
+            assert_eq!(summary.request_bytes, Some(raw.len() as i64), "{call_id}");
+            assert_eq!(
+                summary.reasoning_effort.as_deref(),
+                expected_effort,
+                "{call_id}"
+            );
+            assert_eq!(summary.fast, expected_fast, "{call_id}");
+
+            let saved = store
+                .llm_call_request(call_id)
+                .await
+                .expect("reading detailed request must not fail")
+                .expect("detailed request must exist");
+            assert_eq!(saved.headers, headers, "{call_id}");
+            assert_eq!(
+                saved.body,
+                serde_json::Value::String(raw.into()),
+                "{call_id}"
+            );
+            assert_eq!(saved.byte_count, raw.len() as i64, "{call_id}");
         }
     }
 }

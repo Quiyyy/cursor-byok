@@ -29,9 +29,7 @@ const INVOCATION_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const MAX_NETWORK_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_STREAM_BYTES: u64 = 256 * 1024 * 1024;
 const PLUGIN_EVENT_CHANNEL_CAPACITY: usize = 512;
-const STREAM_BACKPRESSURE_HEADROOM: usize = 128;
-const STREAM_BURST_RESERVE: usize = 64;
-const EVENTS_PER_LINE_HEADROOM: usize = 4;
+const STREAM_BACKPRESSURE_MIN_AVAILABLE: usize = 384;
 const MAX_STREAM_READ_LINES: usize = 256;
 
 /// 一次流式调用的输出:零或多个事件,然后恰好一个最终结果。
@@ -693,7 +691,7 @@ mod tests {
                     "params": { "streamId": stream_id }
                 }))
                 .await;
-                if available < STREAM_BACKPRESSURE_HEADROOM {
+                if available < STREAM_BACKPRESSURE_MIN_AVAILABLE {
                     // Send a FIFO probe host call on the same stdout pipe; receiving its reply
                     // guarantees the stalled stream.read was parsed and is genuinely paused.
                     *call_seq += 1;
@@ -905,50 +903,58 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn multi_event_single_line_burst_under_backpressure_does_not_falsely_overflow() {
+    async fn actual_event_backpressure_prevents_multi_tool_batch_overflow_without_blocking_concurrent_request(
+    ) {
+        const WORKER_BACKPRESSURE_CHECK_INTERVAL: usize = 32;
+
         let mut harness = DuplexWorker::start().await;
         let (mut stream_a, cancel_a) = harness
             .register_request("req-a", CancellationToken::new())
             .await;
+        let (mut stream_b, _cancel_b) = harness
+            .register_request("req-b", CancellationToken::new())
+            .await;
 
-        // Pre-fill Request A to the exact backpressure threshold (available == STREAM_BACKPRESSURE_HEADROOM).
-        let prefill = PLUGIN_EVENT_CHANNEL_CAPACITY - STREAM_BACKPRESSURE_HEADROOM;
+        // Pre-fill Request A right to the high-watermark (128 buffered, 384 available) so
+        // network.stream.read approves reading a full batch.
+        let prefill = PLUGIN_EVENT_CHANNEL_CAPACITY - STREAM_BACKPRESSURE_MIN_AVAILABLE;
+        let mut expected_a = Vec::new();
         for index in 0..prefill {
+            let text = format!("pre-{index}");
             harness
                 .emit_worker_line(serde_json::json!({
                     "type": "event",
                     "id": "req-a",
-                    "event": { "type": "text-delta", "text": format!("pre-{index}") }
+                    "event": { "type": "text-delta", "text": text }
                 }))
                 .await;
+            expected_a.push(text);
         }
         harness.wait_for_buffered("req-a", prefill).await;
-        assert_eq!(
-            harness.session.pending.lock().await["req-a"]
-                .events
-                .capacity(),
-            STREAM_BACKPRESSURE_HEADROOM
-        );
 
-        let (lines_tx, lines_rx) = mpsc::channel::<Result<String>>(256);
-        for index in 0..40_usize {
-            lines_tx.send(Ok(format!("line-{index}"))).await.unwrap();
+        // Enqueue 25 Gemini-style SSE frames (6 parallel tool calls = 18 events/frame) interleaved
+        // with 25 blank lines = 50 lines producing 450 events in ONE stream.read batch.
+        // Without actual-event backpressure, 128 + 450 = 578 > 512 would falsely overflow.
+        let (lines_a_tx, lines_a_rx) = mpsc::channel::<Result<String>>(256);
+        for frame in 0..25_usize {
+            lines_a_tx.send(Ok(format!("frame-{frame}"))).await.unwrap();
+            lines_a_tx.send(Ok(String::new())).await.unwrap();
         }
-        drop(lines_tx);
-        harness
-            .session
-            .host
-            .streams
-            .lock()
-            .await
-            .insert("stream-a".into(), Arc::new(Mutex::new(lines_rx)));
+        drop(lines_a_tx);
+        let (lines_b_tx, lines_b_rx) = mpsc::channel::<Result<String>>(256);
+        lines_b_tx.send(Ok("b-0".into())).await.unwrap();
+        lines_b_tx.send(Ok("b-1".into())).await.unwrap();
+        drop(lines_b_tx);
+        {
+            let mut streams = harness.session.host.streams.lock().await;
+            streams.insert("stream-a".into(), Arc::new(Mutex::new(lines_a_rx)));
+            streams.insert("stream-b".into(), Arc::new(Mutex::new(lines_b_rx)));
+        }
 
-        // At available == STREAM_BACKPRESSURE_HEADROOM, stream.read reserves STREAM_BURST_RESERVE
-        // slots so a single line emitting 40 parallel tool-call events cannot falsely overflow.
         harness
             .emit_worker_line(serde_json::json!({
                 "type": "host_call",
-                "id": "burst:1",
+                "id": "a:read:1",
                 "requestId": "req-a",
                 "method": "network.stream.read",
                 "params": { "streamId": "stream-a" }
@@ -956,68 +962,121 @@ mod tests {
             .await;
         let reply = harness.read_host_message().await;
         assert_eq!(reply["type"], "host_result", "{reply}");
-        assert_eq!(reply["id"], "burst:1");
-        let lines = reply["result"]["lines"].as_array().unwrap();
-        let expected_batch =
-            (STREAM_BACKPRESSURE_HEADROOM - STREAM_BURST_RESERVE) / EVENTS_PER_LINE_HEADROOM;
-        assert_eq!(lines.len(), expected_batch);
+        assert_eq!(reply["id"], "a:read:1");
+        let chunk_lines: Vec<String> = reply["result"]["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(chunk_lines.len(), 50);
 
-        // Emit 40 events from the first SSE line (e.g. 12 parallel tool calls) and 2 events
-        // per remaining line in the batch.
-        let mut expected_events: Vec<String> = (0..prefill).map(|i| format!("pre-{i}")).collect();
-        for (line_idx, entry) in lines.iter().enumerate() {
-            let line = entry.as_str().unwrap();
-            let count = if line_idx == 0 { 40 } else { 2 };
-            for part in 0..count {
-                let text = format!("{line}:ev-{part}");
+        // Mirror worker.ts streamLines(): emit 18 events per non-empty frame and trigger
+        // network.stream.backpressure once emittedSinceCheck >= 32.
+        let mut emitted_since_check = 0_usize;
+        let mut next_line_index = 0_usize;
+        let stalled_bp_id = loop {
+            let line = &chunk_lines[next_line_index];
+            next_line_index += 1;
+            if !line.is_empty() {
+                for ev in 0..18_usize {
+                    let text = format!("{line}:ev-{ev}");
+                    harness
+                        .emit_worker_line(serde_json::json!({
+                            "type": "event",
+                            "id": "req-a",
+                            "event": { "type": "text-delta", "text": text }
+                        }))
+                        .await;
+                    expected_a.push(text);
+                    emitted_since_check += 1;
+                }
+            }
+            if emitted_since_check >= WORKER_BACKPRESSURE_CHECK_INTERVAL
+                && next_line_index < chunk_lines.len()
+            {
+                emitted_since_check = 0;
+                harness.wait_for_buffered("req-a", expected_a.len()).await;
+                let bp_id = format!("a:bp:{next_line_index}");
                 harness
                     .emit_worker_line(serde_json::json!({
-                        "type": "event",
-                        "id": "req-a",
-                        "event": { "type": "text-delta", "text": text }
+                        "type": "host_call",
+                        "id": bp_id,
+                        "requestId": "req-a",
+                        "method": "network.stream.backpressure",
+                        "params": {}
                     }))
                     .await;
-                expected_events.push(text);
+                break bp_id;
             }
+        };
+        assert!(!cancel_a.is_cancelled());
+        assert!(expected_a.len() < PLUGIN_EVENT_CHANNEL_CAPACITY);
+
+        // Verify Request A is genuinely paused inside network.stream.backpressure while
+        // concurrent Request B completes stream.read + backpressure + events + Result freely.
+        harness
+            .emit_worker_line(serde_json::json!({
+                "type": "host_call",
+                "id": "b:read:1",
+                "requestId": "req-b",
+                "method": "network.stream.read",
+                "params": { "streamId": "stream-b" }
+            }))
+            .await;
+        let b_reply = harness.read_host_message().await;
+        assert_eq!(b_reply["type"], "host_result", "{b_reply}");
+        assert_eq!(b_reply["id"], "b:read:1");
+        for entry in b_reply["result"]["lines"].as_array().unwrap() {
+            harness
+                .emit_worker_line(serde_json::json!({
+                    "type": "event",
+                    "id": "req-b",
+                    "event": { "type": "text-delta", "text": entry }
+                }))
+                .await;
         }
         harness
-            .wait_for_buffered("req-a", expected_events.len())
-            .await;
-        assert!(
-            !cancel_a.is_cancelled(),
-            "parallel tool burst under backpressure must not overflow or cancel"
-        );
-        assert!(
-            harness.session.pending.lock().await["req-a"]
-                .events
-                .capacity()
-                < STREAM_BACKPRESSURE_HEADROOM
-        );
-
-        // The very next stream.read must pause on backpressure until the consumer drains.
-        harness
             .emit_worker_line(serde_json::json!({
                 "type": "host_call",
-                "id": "burst:2",
-                "requestId": "req-a",
-                "method": "network.stream.read",
-                "params": { "streamId": "stream-a" }
+                "id": "b:bp:1",
+                "requestId": "req-b",
+                "method": "network.stream.backpressure",
+                "params": {}
             }))
             .await;
+        let b_bp = harness.read_host_message().await;
+        assert_eq!(b_bp["type"], "host_result", "{b_bp}");
+        assert_eq!(b_bp["id"], "b:bp:1");
         harness
             .emit_worker_line(serde_json::json!({
-                "type": "host_call",
-                "id": "probe:1",
-                "requestId": "probe",
-                "method": "network.stream.close",
-                "params": { "streamId": "nonexistent" }
+                "type": "result",
+                "id": "req-b",
+                "result": { "status": "completed" }
             }))
             .await;
-        let probe = harness.read_host_message().await;
-        assert_eq!(probe["id"], "probe:1");
 
-        // Resume consumer and verify every event including the 40-event single-line burst arrives intact.
-        let consumer = tokio::spawn(async move {
+        let mut received_b = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(item) = stream_b.recv().await {
+                match item {
+                    WorkerStreamItem::Event(event) => {
+                        received_b.push(event["text"].as_str().unwrap().to_owned());
+                    }
+                    WorkerStreamItem::Result(result) => {
+                        assert_eq!(result.unwrap()["status"], "completed");
+                        break;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("request B must finish while request A is paused on backpressure");
+        assert_eq!(received_b, vec!["b-0", "b-1"]);
+
+        // Now resume Consumer A and drive the remainder of the single 50-line batch with
+        // actual-event backpressure checks every 32 emitted events.
+        let consumer_a = tokio::spawn(async move {
             let mut received = Vec::new();
             while let Some(item) = stream_a.recv().await {
                 match item {
@@ -1033,44 +1092,55 @@ mod tests {
             received
         });
 
-        let mut pending_id = Some("burst:2".to_owned());
-        let mut seq = 2_usize;
-        loop {
-            let host_id = match pending_id.take() {
-                Some(id) => id,
-                None => {
-                    seq += 1;
-                    let id = format!("burst:{seq}");
+        let bp_reply = harness.read_host_message().await;
+        assert_eq!(bp_reply["type"], "host_result", "{bp_reply}");
+        assert_eq!(bp_reply["id"], stalled_bp_id);
+
+        while next_line_index < chunk_lines.len() {
+            let line = &chunk_lines[next_line_index];
+            next_line_index += 1;
+            if !line.is_empty() {
+                for ev in 0..18_usize {
+                    let text = format!("{line}:ev-{ev}");
                     harness
                         .emit_worker_line(serde_json::json!({
-                            "type": "host_call",
-                            "id": id,
-                            "requestId": "req-a",
-                            "method": "network.stream.read",
-                            "params": { "streamId": "stream-a" }
+                            "type": "event",
+                            "id": "req-a",
+                            "event": { "type": "text-delta", "text": text }
                         }))
                         .await;
-                    id
+                    expected_a.push(text);
+                    emitted_since_check += 1;
                 }
-            };
-            let reply = harness.read_host_message().await;
-            assert_eq!(reply["type"], "host_result", "{reply}");
-            assert_eq!(reply["id"], host_id);
-            for entry in reply["result"]["lines"].as_array().unwrap() {
-                let text = entry.as_str().unwrap().to_owned();
+            }
+            if emitted_since_check >= WORKER_BACKPRESSURE_CHECK_INTERVAL
+                && next_line_index < chunk_lines.len()
+            {
+                emitted_since_check = 0;
+                let bp_id = format!("a:bp:{next_line_index}");
                 harness
                     .emit_worker_line(serde_json::json!({
-                        "type": "event",
-                        "id": "req-a",
-                        "event": { "type": "text-delta", "text": text }
+                        "type": "host_call",
+                        "id": bp_id,
+                        "requestId": "req-a",
+                        "method": "network.stream.backpressure",
+                        "params": {}
                     }))
                     .await;
-                expected_events.push(text);
-            }
-            if reply["result"]["done"] == true {
-                break;
+                let reply = harness.read_host_message().await;
+                assert_eq!(reply["type"], "host_result", "{reply}");
+                assert_eq!(reply["id"], bp_id);
             }
         }
+
+        harness
+            .emit_worker_line(serde_json::json!({
+                "type": "event",
+                "id": "req-a",
+                "event": { "type": "text-delta", "text": "terminal" }
+            }))
+            .await;
+        expected_a.push("terminal".into());
         harness
             .emit_worker_line(serde_json::json!({
                 "type": "result",
@@ -1079,11 +1149,154 @@ mod tests {
             }))
             .await;
 
-        let received = tokio::time::timeout(Duration::from_secs(5), consumer)
+        let received_a = tokio::time::timeout(Duration::from_secs(5), consumer_a)
             .await
-            .unwrap()
+            .expect("request A must complete without overflow once consumer drains")
             .unwrap();
-        assert_eq!(received, expected_events);
+        assert_eq!(received_a.len(), prefill + 25 * 18 + 1);
+        assert_eq!(received_a, expected_a);
+    }
+
+    #[tokio::test]
+    async fn stream_backpressure_handles_unknown_request_cancellation_and_worker_exit() {
+        let mut harness = DuplexWorker::start().await;
+
+        // Unknown request_id must fail immediately instead of hanging.
+        harness
+            .emit_worker_line(serde_json::json!({
+                "type": "host_call",
+                "id": "unknown:bp",
+                "requestId": "missing-req",
+                "method": "network.stream.backpressure",
+                "params": {}
+            }))
+            .await;
+        let unknown_reply = harness.read_host_message().await;
+        assert_eq!(unknown_reply["type"], "host_error", "{unknown_reply}");
+        assert_eq!(unknown_reply["id"], "unknown:bp");
+
+        // Parked network.stream.backpressure must wake cleanly on receiver drop or cancel.
+        let cancellation = CancellationToken::new();
+        let (stream_a, cancel_a) = harness
+            .register_request("req-a", cancellation.clone())
+            .await;
+        let fill = PLUGIN_EVENT_CHANNEL_CAPACITY - STREAM_BACKPRESSURE_MIN_AVAILABLE + 1;
+        for index in 0..fill {
+            harness
+                .emit_worker_line(serde_json::json!({
+                    "type": "event",
+                    "id": "req-a",
+                    "event": { "type": "text-delta", "text": format!("ev-{index}") }
+                }))
+                .await;
+        }
+        harness.wait_for_buffered("req-a", fill).await;
+
+        harness
+            .emit_worker_line(serde_json::json!({
+                "type": "host_call",
+                "id": "req-a:bp",
+                "requestId": "req-a",
+                "method": "network.stream.backpressure",
+                "params": {}
+            }))
+            .await;
+        harness
+            .emit_worker_line(serde_json::json!({
+                "type": "host_call",
+                "id": "probe:bp",
+                "requestId": "probe",
+                "method": "network.stream.close",
+                "params": { "streamId": "nonexistent" }
+            }))
+            .await;
+        assert_eq!(harness.read_host_message().await["id"], "probe:bp");
+
+        drop(stream_a);
+        assert!(cancel_a.is_cancelled());
+        assert!(!cancellation.is_cancelled());
+        let mut saw_cancel = false;
+        let mut saw_bp_error = false;
+        for _ in 0..2 {
+            let msg = harness.read_host_message().await;
+            if msg["type"] == "cancel" && msg["id"] == "req-a" {
+                saw_cancel = true;
+            } else if msg["type"] == "host_error" && msg["id"] == "req-a:bp" {
+                saw_bp_error = true;
+            } else {
+                panic!("unexpected host message: {msg}");
+            }
+        }
+        assert!(saw_cancel && saw_bp_error);
+
+        // Worker exit while a request is parked inside network.stream.backpressure must also
+        // unblock and fail the pending request cleanly.
+        let (mut stream_b, cancel_b) = harness
+            .register_request("req-b", CancellationToken::new())
+            .await;
+        for index in 0..fill {
+            harness
+                .emit_worker_line(serde_json::json!({
+                    "type": "event",
+                    "id": "req-b",
+                    "event": { "type": "text-delta", "text": format!("b-{index}") }
+                }))
+                .await;
+        }
+        harness.wait_for_buffered("req-b", fill).await;
+        harness
+            .emit_worker_line(serde_json::json!({
+                "type": "host_call",
+                "id": "req-b:bp",
+                "requestId": "req-b",
+                "method": "network.stream.backpressure",
+                "params": {}
+            }))
+            .await;
+        harness
+            .emit_worker_line(serde_json::json!({
+                "type": "host_call",
+                "id": "probe:bp2",
+                "requestId": "probe",
+                "method": "network.stream.close",
+                "params": { "streamId": "nonexistent" }
+            }))
+            .await;
+        assert_eq!(harness.read_host_message().await["id"], "probe:bp2");
+
+        let DuplexWorker {
+            session,
+            worker_stdout,
+            mut worker_stdin,
+            ..
+        } = harness;
+        drop(worker_stdout);
+
+        let mut line = String::new();
+        let read = tokio::time::timeout(Duration::from_secs(5), worker_stdin.read_line(&mut line))
+            .await
+            .expect("parked stream.backpressure must reply with host_error on worker exit")
+            .unwrap();
+        assert!(read > 0);
+        let bp_exit: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(bp_exit["type"], "host_error", "{bp_exit}");
+        assert_eq!(bp_exit["id"], "req-b:bp");
+        assert!(cancel_b.is_cancelled());
+        assert!(session.host.invocations.lock().await.is_empty());
+
+        let terminal = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let WorkerStreamItem::Result(result) = stream_b.recv().await.unwrap() {
+                    return result;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert!(matches!(
+            terminal,
+            Err(Error::Provider(ref msg)) if msg.contains("worker exited")
+        ));
     }
 
     #[tokio::test]
