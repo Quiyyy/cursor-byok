@@ -20,6 +20,36 @@ const MODEL_COLUMNS: &str = r#"
 "#;
 
 impl Store {
+    pub async fn model_choices(&self) -> Result<Vec<ApiModelChoice>> {
+        let rows = sqlx::query(
+            "SELECT model_hash, model_id, display_name, group_name, base_url, model_type
+             FROM model_configs ORDER BY sort_order, display_name",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(ApiModelChoice {
+                    model_hash: row.try_get("model_hash")?,
+                    model_id: row.try_get("model_id")?,
+                    display_name: row.try_get("display_name")?,
+                    model_type: ModelType::from_str(row.try_get("model_type")?)?,
+                    group: crate::model::api_model_source(
+                        row.try_get("group_name")?,
+                        row.try_get("base_url")?,
+                    ),
+                })
+            })
+            .collect()
+    }
+
+    pub async fn model_count(&self) -> Result<usize> {
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM model_configs")
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(count as usize)
+    }
+
     pub async fn models(&self) -> Result<Vec<ModelConfig>> {
         let query =
             format!("SELECT {MODEL_COLUMNS} FROM model_configs ORDER BY sort_order, display_name");
@@ -211,6 +241,16 @@ impl Store {
         transaction.commit().await?;
         self.models().await
     }
+}
+
+#[derive(serde::Serialize)]
+pub struct ApiModelChoice {
+    model_hash: String,
+    model_id: String,
+    display_name: String,
+    group: String,
+    #[serde(rename = "type")]
+    model_type: ModelType,
 }
 
 async fn insert_model(

@@ -2,15 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type CommitSettingsView } from "../../shared/api";
 import { commitPromptLocale } from "../../i18n/runtime";
 import { useI18n } from "../../i18n/store";
-import {useModelsStore} from "../models/state";
-import {usePluginsStore} from "../plugins/state";
 import { Button } from "../../shared/ui/Button";
 import { Modal } from "../../shared/ui/Modal";
 import { ModelSelect, type ModelSelectOption } from "../../shared/ui/ModelSelect";
 import { TitledCard } from "../../shared/ui/TitledCard";
 import { useMessage } from "../../shared/ui/message";
 import controls from "../../shared/ui/Controls.module.scss";
-import { configuredModelOptions } from "../../shared/utils/configuredModelOptions";
+import { useConfiguredModelOptions } from "../../shared/utils/useConfiguredModelOptions";
 import styles from "./CommitSettingsCard.module.scss";
 
 function errorText(cause: unknown) {
@@ -18,9 +16,8 @@ function errorText(cause: unknown) {
 }
 
 export function CommitSettingsCard() {
-  const {models} = useModelsStore();
-  const {plugins} = usePluginsStore();
   const { locale } = useI18n();
+  const { options: configuredOptions } = useConfiguredModelOptions(locale);
   const message = useMessage();
   const [view, setView] = useState<CommitSettingsView | null>(null);
   const [modelDraft, setModelDraft] = useState("");
@@ -57,12 +54,12 @@ export function CommitSettingsCard() {
   }, [locale, message]);
 
   const modelOptions = useMemo(() => {
-    const options: ModelSelectOption[] = [{ value: "", label: t("直连"), group: "Cursor" }, ...configuredModelOptions(models, plugins, locale)];
+    const options: ModelSelectOption[] = [{ value: "", label: t("直连"), group: "Cursor" }, ...configuredOptions];
     if (view?.model_id && !options.some((option) => option.value === view.model_id)) {
       options.push({ value: view.model_id, label: view.model_id, group: "Cursor" });
     }
     return options;
-  }, [locale, models, plugins, view]);
+  }, [configuredOptions, view, locale]);
 
   const persist = useCallback(
     async (modelId: string, prompt: string) => {

@@ -60,10 +60,6 @@ export function PluginManagementPage() {
   };
 
   useEffect(() => {
-    if (!pluginRuntime) void pluginsStore.refreshPluginRuntime();
-  }, [pluginRuntime]);
-
-  useEffect(() => {
     if (pluginRuntime?.state !== "initializing") return;
     if (!cancelRequested.current) setProgressOpen(true);
     const timer = window.setInterval(() => void pluginsStore.refreshPluginRuntime(), 300);

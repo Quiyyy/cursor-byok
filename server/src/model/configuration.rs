@@ -282,6 +282,15 @@ pub fn normalize_model_input(input: &ModelConfigInput) -> Result<ModelConfigInpu
     Ok(normalized)
 }
 
+pub(crate) fn api_model_source(group_name: Option<&str>, base_url: &str) -> String {
+    group_name.map(str::to_owned).unwrap_or_else(|| {
+        url::Url::parse(base_url)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned))
+            .unwrap_or_else(|| base_url.to_owned())
+    })
+}
+
 pub fn model_hash(input: &ModelConfigInput) -> Result<String> {
     let normalized = normalize_model_input(input)?;
     let request_url = resolve_request_url(

@@ -1,7 +1,70 @@
 //! Owns provider model discovery, selection and metadata.
 use super::*;
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginModelChoices {
+    plugin_id: String,
+    provider_id: String,
+    plugin_name: String,
+    display_name: serde_json::Value,
+    icon: String,
+    models: Vec<ModelChoice>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ModelChoice {
+    id: String,
+    model_id: String,
+    label: String,
+}
+
 impl PluginRegistry {
+    pub async fn model_choices(&self) -> Vec<PluginModelChoices> {
+        let Some(executable) = self.inner.runtime.executable() else {
+            return Vec::new();
+        };
+        let mut groups = Vec::new();
+        for entry in self.catalog_entries(&executable).await {
+            for provider in &entry.definition.providers {
+                let stored = self
+                    .inner
+                    .state
+                    .models(&entry.manifest.id, &provider.id)
+                    .await
+                    .unwrap_or_default();
+                if stored.is_empty() || !self.provider_configured(&entry, provider, &stored).await {
+                    continue;
+                }
+                let models: Vec<_> = stored
+                    .into_iter()
+                    .filter(|m| m.enabled)
+                    .map(|m| ModelChoice {
+                        id: super::super::descriptor::model_id(
+                            &entry.manifest.id,
+                            &provider.id,
+                            &m.id,
+                        ),
+                        model_id: m.id,
+                        label: m.display_name,
+                    })
+                    .collect();
+                if !models.is_empty() {
+                    groups.push(PluginModelChoices {
+                        plugin_id: entry.manifest.id.clone(),
+                        provider_id: provider.id.clone(),
+                        plugin_name: entry.manifest.name.clone(),
+                        display_name: provider.display_name.clone(),
+                        icon: entry.icon.clone(),
+                        models,
+                    });
+                }
+            }
+        }
+        groups
+    }
+
     pub(super) async fn provider_models(
         &self,
         plugin_id: &str,
@@ -23,16 +86,29 @@ impl PluginRegistry {
         let Some(executable) = self.inner.runtime.executable() else {
             return Vec::new();
         };
+        self.configured_models_in(self.entries(&executable).await)
+            .await
+    }
+
+    pub(crate) async fn catalog_models(&self) -> Vec<PluginModelDescriptor> {
+        let Some(executable) = self.inner.runtime.executable() else {
+            return Vec::new();
+        };
+        self.configured_models_in(self.catalog_entries(&executable).await)
+            .await
+    }
+
+    async fn configured_models_in(&self, entries: Vec<PluginEntry>) -> Vec<PluginModelDescriptor> {
         let mut models = Vec::new();
-        for entry in self.entries(&executable).await {
+        for entry in entries {
             for provider in &entry.definition.providers {
-                if !self.provider_configured(&entry, provider).await {
-                    continue;
-                }
                 let stored = self
                     .provider_models(&entry.manifest.id, provider)
                     .await
                     .unwrap_or_default();
+                if stored.is_empty() || !self.provider_configured(&entry, provider, &stored).await {
+                    continue;
+                }
                 models.extend(stored.iter().filter(|model| model.enabled).map(|model| {
                     PluginModelDescriptor::new(
                         &entry.manifest.id,

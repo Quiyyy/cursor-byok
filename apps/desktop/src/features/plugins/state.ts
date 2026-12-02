@@ -2,6 +2,7 @@ import { api } from "../../shared/api";
 import { createStore } from "../../shared/store/createStore";
 import type { PluginDescriptor, PluginRuntimeStatus } from "../../shared/api";
 import { modelsStore } from "../models/state";
+import { refreshModelChoices } from "../models/choices";
 type PluginsState = {
   plugins: PluginDescriptor[];
   pluginRuntime: PluginRuntimeStatus | null;
@@ -15,6 +16,23 @@ const state = createStore<PluginsState>({
   error: null
 });
 const update = state.update;
+let listRequest: Promise<void> | null = null;
+function loadPlugins(force = false): Promise<void> {
+  if (listRequest && !force) return listRequest;
+  update({ busy: true, error: null });
+  const current = api.plugins().then(plugins => {
+    if (current === listRequest) update({ plugins });
+  }).catch(cause => {
+    if (current === listRequest) update({ error: cause instanceof Error ? cause.message : String(cause) });
+  }).finally(() => {
+    if (current === listRequest) {
+      listRequest = null;
+      update({ busy: false });
+    }
+  });
+  listRequest = current;
+  return current;
+}
 async function perform(task: () => Promise<void>) {
   update({
     error: null
@@ -30,14 +48,7 @@ async function perform(task: () => Promise<void>) {
 export const pluginsStore = {
   getSnapshot: state.getSnapshot,
   async refresh() {
-    update({
-      busy: true,
-      error: null
-    });
-    await Promise.all([pluginsStore.refreshPluginRuntime(), pluginsStore.refreshPlugins()]);
-    update({
-      busy: false
-    });
+    await Promise.all([pluginsStore.refreshPluginRuntime(false), loadPlugins()]);
   },
   async initializePluginRuntime() {
     update({
@@ -56,14 +67,14 @@ export const pluginsStore = {
       return null;
     }
   },
-  async refreshPluginRuntime() {
+  async refreshPluginRuntime(refreshOnReady = true) {
     try {
       const wasReady = state.getSnapshot().pluginRuntime?.state === "ready";
       const pluginRuntime = await api.pluginRuntime();
       update({
         pluginRuntime
       });
-      if (!wasReady && pluginRuntime.state === "ready") {
+      if (refreshOnReady && !wasReady && pluginRuntime.state === "ready") {
         await pluginsStore.refreshPlugins();
       }
       return pluginRuntime;
@@ -89,17 +100,7 @@ export const pluginsStore = {
     }
   },
   async refreshPlugins() {
-    try {
-      const plugins = await api.plugins();
-      await modelsStore.refreshModelSettings();
-      update({
-        plugins
-      });
-    } catch (cause) {
-      update({
-        error: cause instanceof Error ? cause.message : String(cause)
-      });
-    }
+    await Promise.all([loadPlugins(true), modelsStore.refreshModelSettings(), refreshModelChoices(true)]);
   },
   async removePluginConfiguration(pluginId: string) {
     await perform(async () => {

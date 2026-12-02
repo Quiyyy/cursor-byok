@@ -121,6 +121,7 @@ pub fn api_router(service: ControlState) -> Router {
         .route("/__byok-api__/api/models/discover", post(models::discover))
         .route("/__byok-api__/api/models/order", put(models::reorder))
         .route("/__byok-api__/api/model-settings", get(models::all_settings))
+        .route("/__byok-api__/api/model-options", get(models::choices))
         .route("/__byok-api__/api/models/{model_hash}/settings", get(models::settings).put(models::update_settings))
         .route("/__byok-api__/api/overview", get(overview::get))
         .route(

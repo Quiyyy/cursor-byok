@@ -10,10 +10,9 @@ import { PageActions } from "../../shell/PageActions";
 import { Button } from "../../shared/ui/Button";
 import { Card } from "../../shared/ui/Card";
 import { useCursorStore } from "../cursor/state";
-import { useModelsStore } from "../models/state";
-import { usePluginsStore } from "../plugins/state";
 import { useOverview, useOverviewRevision } from "./useOverview";
-import { configuredModelOptions } from "../../shared/utils/configuredModelOptions";
+import { useConfiguredModelOptions } from "../../shared/utils/useConfiguredModelOptions";
+import { refreshModelChoices } from "../models/choices";
 import { formatTimeInput, parseTimeInput } from "../../shared/utils/parseTimeInput";
 import { useI18n } from "../../i18n/store";
 import styles from "./HomePage.module.scss";
@@ -50,8 +49,6 @@ function presetRange(preset: Exclude<OverviewRangePreset, "custom">, now = new D
 
 export function HomePage() {
   const navigate = useNavigate();
-  const { models } = useModelsStore();
-  const { plugins } = usePluginsStore();
   const { cursorHarness } = useCursorStore();
   const { locale } = useI18n();
   const [preset, setPreset] = useState<OverviewRangePreset>("month");
@@ -150,7 +147,8 @@ export function HomePage() {
       // Ignore storage failures in restricted contexts.
     }
   };
-  const modelOptions = configuredModelOptions(models, plugins, locale);
+  const needsModelChoices = !onboardingDismissed || appliedModels.length > 0;
+  const { options: modelOptions, loaded: modelsLoaded, error: choicesError } = useConfiguredModelOptions(locale, refreshVersion + overviewRevision, needsModelChoices);
   const hasModels = modelOptions.length > 0;
   const takeoverActive = cursorHarness?.integration === "enabled";
   const currentEpochHasSuccessfulCalls = knownSuccessfulCall
@@ -165,7 +163,7 @@ export function HomePage() {
   }, [currentEpochHasSuccessfulCalls, resolvedHasSuccessfulCalls]);
   const effectiveHasSuccessfulCalls = currentEpochHasSuccessfulCalls ?? resolvedHasSuccessfulCalls;
   const hasSuccessfulCalls = effectiveHasSuccessfulCalls === true;
-  const showOnboarding = !onboardingDismissed && effectiveHasSuccessfulCalls !== null && (!hasModels || !takeoverActive || !hasSuccessfulCalls);
+  const showOnboarding = !onboardingDismissed && modelsLoaded && cursorHarness !== null && effectiveHasSuccessfulCalls !== null && (!hasModels || !takeoverActive || !hasSuccessfulCalls);
 
   const sections: VirtualPageSection[] = [
     ...(showOnboarding ? [{
@@ -233,6 +231,8 @@ export function HomePage() {
       customStart={customStart}
       customEnd={customEnd}
       modelOptions={modelOptions}
+      loadingModels={!modelsLoaded && !choicesError}
+      onOpenModels={() => { if (!needsModelChoices || choicesError) void refreshModelChoices(); }}
       selectedModels={appliedModels}
       busy={rangeBusy || unfilteredBusy}
       onSelect={selectPreset}

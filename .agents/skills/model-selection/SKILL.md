@@ -14,7 +14,7 @@ apps/desktop/src/
 │   └── ModelSelect.module.scss     # Trigger, provider headers, checkbox rows, and footer
 ├── shared/utils/
 │   ├── modelProvider.ts            # Built-in model provider display name
-│   └── configuredModelOptions.ts   # Shared options for configured API/account models
+│   └── useConfiguredModelOptions.ts # Shared options for configured API/account models
 └── features/
     ├── home/                        # Builds overview multi-select options
     └── settings/                    # Cursor default and Commit single-select settings
@@ -42,7 +42,7 @@ Construct every `ModelSelectOption` with:
 - `group`: supplier display name.
 - `icon`/`iconSrc`: model/provider icon when available.
 
-For built-in models, derive `group` with `modelProviderName(model)`. It uses the configured `group_name` first and the API hostname otherwise. For plugin models, use the localized provider display name.
+For built-in models, use the configured group name first and the API hostname otherwise. The management model-options endpoint returns this group without exposing credentials. For plugin models, use the localized provider display name.
 
 Preserve source order within each supplier. The first occurrence of a supplier determines group order.
 

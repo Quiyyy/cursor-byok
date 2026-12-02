@@ -2,7 +2,10 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 
@@ -50,6 +53,7 @@ struct RegistryInner {
     catalog: PluginCatalog,
     state: PluginStateStore,
     entries: RwLock<Option<Vec<PluginEntry>>>,
+    needs_startup_preparation: AtomicBool,
     workers: Mutex<HashMap<String, Arc<PluginWorker>>>,
     oauth_sessions: Mutex<HashMap<String, OAuthSession>>,
     preparation_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
@@ -177,6 +181,7 @@ impl PluginRegistry {
                 catalog: PluginCatalog::in_directory(root, app_version)?,
                 state: PluginStateStore::new(data),
                 entries: RwLock::new(None),
+                needs_startup_preparation: AtomicBool::new(false),
                 workers: Mutex::new(HashMap::new()),
                 oauth_sessions: Mutex::new(HashMap::new()),
                 preparation_locks: Mutex::new(HashMap::new()),
@@ -199,7 +204,7 @@ impl PluginRegistry {
             .ok_or_else(|| Error::Config("plugin runtime is not ready".into()))
     }
 
-    async fn entries(&self, executable: &Path) -> Vec<PluginEntry> {
+    async fn catalog_entries(&self, executable: &Path) -> Vec<PluginEntry> {
         if let Some(entries) = self.inner.entries.read().await.as_ref() {
             return entries.clone();
         }
@@ -208,8 +213,24 @@ impl PluginRegistry {
             return entries.clone();
         }
         let loaded = self.inner.catalog.entries(executable).await;
+        self.inner
+            .needs_startup_preparation
+            .store(true, Ordering::Release);
         *cache = Some(loaded.clone());
-        drop(cache);
+        loaded
+    }
+
+    async fn entries(&self, executable: &Path) -> Vec<PluginEntry> {
+        let loaded = self.catalog_entries(executable).await;
+        // Reading choices never starts account workers. The first operational
+        // access still performs the existing one-time credential preparation.
+        if !self
+            .inner
+            .needs_startup_preparation
+            .swap(false, Ordering::AcqRel)
+        {
+            return loaded;
+        }
         for entry in &loaded {
             for resource in entry
                 .definition
@@ -370,6 +391,7 @@ mod authorization;
 mod catalog_sync_tests;
 mod invoke;
 mod models;
+pub use models::PluginModelChoices;
 mod resources;
 #[cfg(test)]
 mod tests;

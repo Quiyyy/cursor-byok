@@ -13,6 +13,14 @@ test("enabling an account model exposes its context control without reloading", 
       models: [{ id, modelId: "gemini-test", displayName: "Gemini fixture", enabled }] }],
   }] }));
   await page.route("**/__byok-api__/api/plugins/runtime", route => route.fulfill({ json: { state: "ready" } }));
+  await page.route("**/__byok-api__/api/model-options", async route => {
+    const response = await route.fetch();
+    const catalog = await response.json();
+    await route.fulfill({ json: { ...catalog, providers: enabled ? [{
+      pluginId: "google-fixture", providerId: "antigravity", pluginName: "Google fixture",
+      displayName: "Google fixture", icon: "", models: [{ id, modelId: "gemini-test", label: "Gemini fixture" }],
+    }] : [] } });
+  });
   await page.route("**/__byok-api__/api/plugins/google-fixture/providers/antigravity/models/enabled", async route => {
     enabled = route.request().postDataJSON().enabled;
     await route.fulfill({ json: {} });

@@ -91,6 +91,7 @@ async fn fixture() -> (
             catalog,
             runtime: PluginRuntime::for_test(),
             entries: Default::default(),
+            needs_startup_preparation: Default::default(),
             workers: Default::default(),
             oauth_sessions: Default::default(),
             preparation_locks: Default::default(),
@@ -203,6 +204,32 @@ fn invocation(model: &str) -> ModelInvocation {
             history: vec![],
         },
     }
+}
+
+#[tokio::test]
+#[ignore = "requires DENO_TEST_EXECUTABLE"]
+async fn reading_model_choices_leaves_account_workers_asleep() {
+    let (_root, registry, _store, _provider) = invocation_fixture().await;
+    *registry.inner.entries.write().await = None;
+    let choices = serde_json::to_value(registry.model_choices().await).unwrap();
+    assert!(choices[0]["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["id"] == "plugin:dev.refresh/fake/retry"));
+    assert!(choices[0].get("resources").is_none());
+    assert!(registry.inner.workers.lock().await.is_empty());
+    assert!(registry
+        .inner
+        .needs_startup_preparation
+        .load(Ordering::Acquire));
+    let plugins = registry.plugins().await;
+    assert_eq!(plugins[0].resources[0].resources.len(), 1);
+    assert!(!registry
+        .inner
+        .needs_startup_preparation
+        .load(Ordering::Acquire));
+    stop_workers(&registry).await;
 }
 
 #[tokio::test]

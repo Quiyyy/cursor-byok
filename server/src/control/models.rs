@@ -28,6 +28,19 @@ pub async fn list(State(service): State<ControlState>) -> Result<Json<Vec<ModelC
     Ok(Json(service.store.models().await?))
 }
 
+#[derive(Serialize)]
+pub struct ModelChoices {
+    models: Vec<crate::store::ApiModelChoice>,
+    providers: Vec<crate::plugin::PluginModelChoices>,
+}
+
+pub async fn choices(State(service): State<ControlState>) -> Result<Json<ModelChoices>> {
+    Ok(Json(ModelChoices {
+        models: service.store.model_choices().await?,
+        providers: service.plugins.model_choices().await,
+    }))
+}
+
 pub async fn all_settings(
     State(service): State<ControlState>,
 ) -> Result<Json<std::collections::BTreeMap<String, ModelSettingsView>>> {
@@ -124,23 +137,24 @@ impl ControlState {
     }
 
     pub async fn all_model_settings(&self) -> Result<BTreeMap<String, ModelSettingsView>> {
-        Ok(
-            crate::configured_models::list(&self.store, Some(&self.plugins))
-                .await?
-                .into_iter()
-                .map(|model| {
-                    (
-                        model.id,
-                        ModelSettingsView {
-                            settings: crate::store::ModelSettings {
-                                context_window_tokens: model.context_override,
-                            },
-                            default_context_window_tokens: model.default_context,
-                        },
-                    )
-                })
-                .collect(),
+        Ok(crate::configured_models::list_with_accounts(
+            &self.store,
+            self.plugins.catalog_models().await,
         )
+        .await?
+        .into_iter()
+        .map(|model| {
+            (
+                model.id,
+                ModelSettingsView {
+                    settings: crate::store::ModelSettings {
+                        context_window_tokens: model.context_override,
+                    },
+                    default_context_window_tokens: model.default_context,
+                },
+            )
+        })
+        .collect())
     }
 
     pub async fn set_model_settings(

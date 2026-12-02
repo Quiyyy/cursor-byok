@@ -20,6 +20,8 @@ type ModelSelectProps = {
   label: string;
   options: ModelSelectOption[];
   disabled?: boolean;
+  loading?: boolean;
+  onOpen?: () => void;
   /** Borderless-width toolbar trigger that shows only the selection summary. */
   compact?: boolean;
 } & (
@@ -146,6 +148,7 @@ export function ModelSelect(props: ModelSelectProps) {
 
   const openMenu = () => {
     if (disabled) return;
+    props.onOpen?.();
     const width = root.current?.getBoundingClientRect().width;
     if (width) setPosition((current) => ({ ...current, width: menuWidth(width) }));
     setOpen(true);
@@ -193,6 +196,7 @@ export function ModelSelect(props: ModelSelectProps) {
       <div
         className={styles.listFrame}
         role="listbox"
+        aria-busy={props.loading || undefined}
         aria-label={label}
         aria-multiselectable={mode === "multiple" ? "true" : undefined}
         style={{ height: Math.min(items.length * 32, Math.max(32, position.maxHeight - (mode === "multiple" ? 45 : 0))) }}
@@ -203,7 +207,7 @@ export function ModelSelect(props: ModelSelectProps) {
           style={{ height: "100%" }}
           estimatedItemHeight={32}
           overscan={4}
-          empty={<div className={styles.empty}>{t("暂无选项")}</div>}
+          empty={<div className={styles.empty}>{props.loading ? t("正在加载模型…") : t("暂无选项")}</div>}
         >{(item, index) => item.kind === "group"
           ? mode === "multiple"
             ? <GroupCheckbox

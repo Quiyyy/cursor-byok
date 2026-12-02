@@ -128,8 +128,7 @@ impl CursorHarness {
     }
 
     async fn status_with_ca(&self, ca: CaState) -> Result<CursorHarnessStatus> {
-        let models = self.inner.store.models().await?;
-        let configured_models = models.len();
+        let configured_models = self.inner.store.model_count().await?;
         let enabled_models = configured_models;
         let desired = self.inner.store.cursor_takeover_enabled().await?;
         let capabilities = self.inner.native.current_capabilities().await;
