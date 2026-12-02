@@ -166,9 +166,9 @@ jobs:
       - name: Run platform Clippy
         run: cargo clippy --package cursor-byok-desktop --all-targets -- -D warnings
 
-      - name: Test managed Cursor process lifecycle
+      - name: Test Windows Cursor integration and installation discovery
         if: runner.os == 'Windows'
-        run: cargo test --package cursor-server --lib local_app::update::windows::tests
+        run: "cargo test --package cursor-server --lib local_app::"
 
       - uses: denoland/setup-deno@v2
         with:

@@ -574,20 +574,21 @@ const CURSOR_SYSTEM_APP_IDS: [&str; 2] = if cfg!(target_arch = "aarch64") {
 };
 
 #[cfg(any(windows, test))]
-fn app_dir_from_install_location(raw: &str) -> Option<PathBuf> {
-    let trimmed = raw.trim().trim_matches('"').trim();
-    if trimmed.is_empty() {
+fn verified_app_dir_from_install_location(raw: &str) -> Option<PathBuf> {
+    #[derive(serde::Deserialize)]
+    struct ProductIdentity {
+        #[serde(rename = "nameShort")]
+        name: String,
+    }
+
+    let root = Path::new(raw.trim().trim_matches('"').trim());
+    if !root.is_absolute() || !root.join("Cursor.exe").is_file() {
         return None;
     }
-    let path = PathBuf::from(trimmed);
-    path.is_absolute()
-        .then(|| path.join("resources").join("app"))
-}
-
-#[cfg(any(windows, test))]
-fn verified_app_dir_from_install_location(raw: &str) -> Option<PathBuf> {
-    let app = app_dir_from_install_location(raw)?;
-    app.join("product.json").is_file().then_some(app)
+    let app = root.join("resources").join("app");
+    let metadata = std::fs::read(app.join("product.json")).ok()?;
+    let product: ProductIdentity = serde_json::from_slice(&metadata).ok()?;
+    (product.name == "Cursor").then_some(app)
 }
 
 #[cfg(any(windows, test))]
@@ -992,7 +993,7 @@ mod lifecycle_tests {
     }
 
     #[test]
-    fn install_location_requires_absolute_path_and_product_json() {
+    fn install_location_requires_cursor_executable_and_product_identity() {
         let dir = tempfile::tempdir().unwrap();
         let install_root = dir.path().join("custom-cursor");
         let app_dir = install_root.join("resources").join("app");
@@ -1002,13 +1003,24 @@ mod lifecycle_tests {
         assert!(verified_app_dir_from_install_location("relative/cursor").is_none());
         assert!(verified_app_dir_from_install_location(&install_root.to_string_lossy()).is_none());
 
-        std::fs::write(app_dir.join("product.json"), "{}").unwrap();
+        let metadata = app_dir.join("product.json");
         let raw = format!(
             "  \"{}{}\"  ",
             install_root.display(),
             std::path::MAIN_SEPARATOR
         );
+        std::fs::write(install_root.join("Cursor.exe"), []).unwrap();
+        for invalid in ["{", "{}", r#"{"nameShort":"Another editor"}"#] {
+            std::fs::write(&metadata, invalid).unwrap();
+            assert!(
+                verified_app_dir_from_install_location(&raw).is_none(),
+                "{invalid}"
+            );
+        }
+        std::fs::write(&metadata, r#"{"nameShort":"Cursor","target":"system"}"#).unwrap();
         assert_eq!(verified_app_dir_from_install_location(&raw), Some(app_dir));
+        std::fs::remove_file(install_root.join("Cursor.exe")).unwrap();
+        assert!(verified_app_dir_from_install_location(&raw).is_none());
     }
 
     #[test]
@@ -1193,9 +1205,46 @@ mod lifecycle_tests {
                 &format!(r#""{}""#, custom_root.display()),
             )
             .unwrap();
+        // A partial installation under the official ID must not eclipse the fallback entry.
+        let partial = dir.path().join("partial-cursor");
+        let partial_app = partial.join("resources/app");
+        std::fs::create_dir_all(&partial_app).unwrap();
+        std::fs::copy(
+            custom_app.join("product.json"),
+            partial_app.join("product.json"),
+        )
+        .unwrap();
+        cursor_key
+            .set_value("InstallLocation", &partial.to_str().unwrap())
+            .unwrap();
         assert_eq!(
             find_cursor_app_in_uninstall_key(&uninstall, &CURSOR_USER_APP_IDS),
-            Some(custom_app)
+            Some(custom_app.clone())
         );
+
+        // A publisher match and an executable alone must not eclipse the valid default path.
+        cursor_key.set_value("InstallLocation", &"").unwrap();
+        std::fs::write(vscode_root.join("Cursor.exe"), pe).unwrap();
+        std::fs::write(
+            vscode_root.join("resources/app/product.json"),
+            r#"{"nameShort":"Another editor"}"#,
+        )
+        .unwrap();
+        fallback_key
+            .set_value("InstallLocation", &vscode_root.to_str().unwrap())
+            .unwrap();
+        fallback_key
+            .set_value("DisplayName", &"Another editor")
+            .unwrap();
+        fallback_key
+            .set_value("DisplayIcon", &"OtherEditor.exe")
+            .unwrap();
+        let resolved = resolve_installed_app_path(
+            None,
+            || find_cursor_app_in_uninstall_key(&uninstall, &CURSOR_USER_APP_IDS),
+            || Ok(custom_app.clone()),
+        )
+        .unwrap();
+        assert_eq!(resolved, custom_app);
     }
 }
