@@ -13,6 +13,7 @@ const INSTALLER: &str = include_str!("../../native-agent/install.bundle.mjs");
 const BRIDGE: &str = include_str!("../../native-agent/route.cjs");
 const SEARCH: &str = include_str!("../../native-agent/search.cjs");
 const NOTICES: &str = include_str!("../../native-agent/THIRD_PARTY_LICENSES.txt");
+const WINDOWS_NODE_HELPER: &str = "resources/helpers/node.exe";
 const FILES: [&str; 4] = [
     "extensions/cursor-agent-host/dist/main.js",
     "extensions/cursor-local-agent-runtime/dist/main.js",
@@ -439,7 +440,7 @@ impl NativeAgent {
             )?;
         }
         let executable = if cfg!(windows) {
-            app.join("resources/helpers/node.exe")
+            app.join(WINDOWS_NODE_HELPER)
         } else {
             cursor_executable(app)
         };
@@ -499,16 +500,41 @@ fn write_asset(path: impl AsRef<Path>, content: &str) -> Result<()> {
     Ok(())
 }
 pub(super) fn installed_app_path() -> Result<PathBuf> {
-    if let Some(path) = std::env::var_os("CURSOR_APP_DIR") {
+    resolve_installed_app_path(
+        std::env::var_os("CURSOR_APP_DIR"),
+        #[cfg(windows)]
+        detect_windows_app_path,
+        #[cfg(not(windows))]
+        || None,
+        default_installed_app_path,
+    )
+}
+
+fn resolve_installed_app_path(
+    override_dir: Option<std::ffi::OsString>,
+    detected: impl FnOnce() -> Option<PathBuf>,
+    default_dir: impl FnOnce() -> Result<PathBuf>,
+) -> Result<PathBuf> {
+    if let Some(path) = override_dir.filter(|path| !path.is_empty()) {
         return Ok(PathBuf::from(path));
     }
+    if let Some(path) = detected() {
+        return Ok(path);
+    }
+    default_dir()
+}
+
+fn default_installed_app_path() -> Result<PathBuf> {
     #[cfg(windows)]
     {
         Ok(PathBuf::from(
             std::env::var_os("LOCALAPPDATA")
                 .ok_or_else(|| Error::Config("LOCALAPPDATA is unavailable".into()))?,
         )
-        .join("Programs/cursor/resources/app"))
+        .join("Programs")
+        .join("cursor")
+        .join("resources")
+        .join("app"))
     }
     #[cfg(target_os = "macos")]
     {
@@ -520,6 +546,217 @@ pub(super) fn installed_app_path() -> Result<PathBuf> {
     {
         Ok(PathBuf::from("/opt/Cursor/resources/app"))
     }
+}
+
+#[cfg(any(windows, test))]
+const CURSOR_USER_APP_IDS: [&str; 2] = if cfg!(target_arch = "aarch64") {
+    [
+        "{DBDBDBDB-BDBD-BDBD-BDBD-BDBDBDBDBDBD}}_is1",
+        "{DADADADA-ADAD-ADAD-ADAD-ADADADADADAD}}_is1",
+    ]
+} else {
+    [
+        "{DADADADA-ADAD-ADAD-ADAD-ADADADADADAD}}_is1",
+        "{DBDBDBDB-BDBD-BDBD-BDBD-BDBDBDBDBDBD}}_is1",
+    ]
+};
+
+#[cfg(any(windows, test))]
+const CURSOR_SYSTEM_APP_IDS: [&str; 2] = if cfg!(target_arch = "aarch64") {
+    [
+        "{D8D8D8D8-8D8D-8D8D-8D8D-8D8D8D8D8D8D}}_is1",
+        "{D7D7D7D7-7D7D-7D7D-7D7D-7D7D7D7D7D7D}}_is1",
+    ]
+} else {
+    [
+        "{D7D7D7D7-7D7D-7D7D-7D7D-7D7D7D7D7D7D}}_is1",
+        "{D8D8D8D8-8D8D-8D8D-8D8D-8D8D8D8D8D8D}}_is1",
+    ]
+};
+
+#[cfg(any(windows, test))]
+fn verified_app_dir_from_install_location(raw: &str) -> Option<PathBuf> {
+    #[derive(serde::Deserialize)]
+    struct ProductIdentity {
+        #[serde(rename = "nameShort")]
+        name: String,
+    }
+
+    let root = Path::new(raw.trim().trim_matches('"').trim());
+    if !root.is_absolute() || !root.join("Cursor.exe").is_file() {
+        return None;
+    }
+    let app = root.join("resources").join("app");
+    if !app.join(WINDOWS_NODE_HELPER).is_file() {
+        return None;
+    }
+    let metadata = std::fs::read(app.join("product.json")).ok()?;
+    let product: ProductIdentity = serde_json::from_slice(&metadata).ok()?;
+    (product.name == "Cursor").then_some(app)
+}
+
+#[cfg(any(windows, test))]
+fn is_known_cursor_uninstall_key(key_name: &str) -> bool {
+    let upper = key_name.trim().to_ascii_uppercase();
+    let without_suffix = upper.strip_suffix("_IS1").unwrap_or(&upper);
+    let guid = without_suffix.trim_matches(|ch| matches!(ch, '{' | '}'));
+    matches!(
+        guid,
+        "DADADADA-ADAD-ADAD-ADAD-ADADADADADAD"
+            | "DBDBDBDB-BDBD-BDBD-BDBD-BDBDBDBDBDBD"
+            | "D7D7D7D7-7D7D-7D7D-7D7D-7D7D7D7D7D7D"
+            | "D8D8D8D8-8D8D-8D8D-8D8D-8D8D8D8D8D8D"
+    )
+}
+
+#[cfg(any(windows, test))]
+fn icon_is_cursor_exe(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    let path = if let Some(rest) = trimmed.strip_prefix('"') {
+        rest.split('"').next().unwrap_or_default()
+    } else {
+        match trimmed.rsplit_once(',') {
+            Some((prefix, index))
+                if !index.trim().is_empty()
+                    && index
+                        .trim()
+                        .trim_start_matches('-')
+                        .bytes()
+                        .all(|b| b.is_ascii_digit()) =>
+            {
+                prefix
+            }
+            _ => trimmed,
+        }
+    };
+    path.trim()
+        .rsplit(['\\', '/'])
+        .next()
+        .is_some_and(|name| name.eq_ignore_ascii_case("cursor.exe"))
+}
+
+#[cfg(any(windows, test))]
+fn is_cursor_uninstall_entry(
+    key_name: &str,
+    display_name: Option<&str>,
+    publisher: Option<&str>,
+    display_icon: Option<&str>,
+) -> bool {
+    if is_known_cursor_uninstall_key(key_name) {
+        return true;
+    }
+    if display_icon.is_some_and(icon_is_cursor_exe) {
+        return true;
+    }
+    let normalized_name = display_name.map(|name| name.trim().to_ascii_lowercase());
+    if normalized_name
+        .as_deref()
+        .is_some_and(|name| name.contains("byok"))
+    {
+        return false;
+    }
+    if normalized_name
+        .as_deref()
+        .is_some_and(|name| matches!(name, "cursor" | "cursor (user)" | "cursor (system)"))
+    {
+        return true;
+    }
+    publisher.is_some_and(|pub_name| pub_name.to_ascii_lowercase().contains("anysphere"))
+}
+
+#[cfg(windows)]
+fn detect_windows_app_path() -> Option<PathBuf> {
+    use winreg::{
+        enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE},
+        RegKey,
+    };
+
+    const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+    const WOW64_UNINSTALL_KEY: &str =
+        r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
+
+    let roots = [
+        (
+            RegKey::predef(HKEY_CURRENT_USER),
+            UNINSTALL_KEY,
+            &CURSOR_USER_APP_IDS[..],
+        ),
+        (
+            RegKey::predef(HKEY_LOCAL_MACHINE),
+            UNINSTALL_KEY,
+            &CURSOR_SYSTEM_APP_IDS[..],
+        ),
+        (
+            RegKey::predef(HKEY_LOCAL_MACHINE),
+            WOW64_UNINSTALL_KEY,
+            &CURSOR_SYSTEM_APP_IDS[..],
+        ),
+    ];
+
+    for (hive, subkey_path, known_ids) in roots {
+        let Ok(uninstall) = hive.open_subkey(subkey_path) else {
+            continue;
+        };
+        if let Some(app) = find_cursor_app_in_uninstall_key(&uninstall, known_ids) {
+            tracing::debug!(
+                path = %app.display(),
+                "detected Cursor installation from Windows uninstall registry"
+            );
+            return Some(app);
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn find_cursor_app_in_uninstall_key(
+    uninstall: &winreg::RegKey,
+    known_ids: &[&str],
+) -> Option<PathBuf> {
+    for id in known_ids {
+        let Ok(entry) = uninstall.open_subkey(id) else {
+            continue;
+        };
+        if let Some(app) = read_verified_install_location(&entry) {
+            return Some(app);
+        }
+    }
+
+    for key_name in uninstall.enum_keys().flatten() {
+        if known_ids
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(&key_name))
+        {
+            continue;
+        }
+        let Ok(entry) = uninstall.open_subkey(&key_name) else {
+            continue;
+        };
+        let Ok(location) = entry.get_value::<String, _>("InstallLocation") else {
+            continue;
+        };
+        let display_name = entry.get_value::<String, _>("DisplayName").ok();
+        let publisher = entry.get_value::<String, _>("Publisher").ok();
+        let display_icon = entry.get_value::<String, _>("DisplayIcon").ok();
+        if !is_cursor_uninstall_entry(
+            &key_name,
+            display_name.as_deref(),
+            publisher.as_deref(),
+            display_icon.as_deref(),
+        ) {
+            continue;
+        }
+        if let Some(app) = verified_app_dir_from_install_location(&location) {
+            return Some(app);
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn read_verified_install_location(entry: &winreg::RegKey) -> Option<PathBuf> {
+    let location = entry.get_value::<String, _>("InstallLocation").ok()?;
+    verified_app_dir_from_install_location(&location)
 }
 pub(super) fn cursor_executable(app: &Path) -> PathBuf {
     #[cfg(windows)]
@@ -725,5 +962,309 @@ mod lifecycle_tests {
             assert!(!native_dir.exists());
             assert!(store.cursor_takeover_enabled().await.unwrap());
         }
+    }
+
+    #[test]
+    fn installed_app_path_prefers_override_then_detected_then_default() {
+        let mut detected_called = false;
+        let resolved = resolve_installed_app_path(
+            Some(std::ffi::OsString::from("override/cursor/resources/app")),
+            || {
+                detected_called = true;
+                Some(PathBuf::from("detected/resources/app"))
+            },
+            || Ok(PathBuf::from("default/resources/app")),
+        )
+        .unwrap();
+        assert_eq!(resolved, PathBuf::from("override/cursor/resources/app"));
+        assert!(!detected_called);
+
+        let resolved = resolve_installed_app_path(
+            Some(std::ffi::OsString::new()),
+            || Some(PathBuf::from("detected/resources/app")),
+            || Ok(PathBuf::from("default/resources/app")),
+        )
+        .unwrap();
+        assert_eq!(resolved, PathBuf::from("detected/resources/app"));
+
+        let resolved = resolve_installed_app_path(
+            None,
+            || None,
+            || Ok(PathBuf::from("default/resources/app")),
+        )
+        .unwrap();
+        assert_eq!(resolved, PathBuf::from("default/resources/app"));
+    }
+
+    fn write_windows_node_helper(app: &Path) {
+        let helpers = app.join("resources/helpers");
+        std::fs::create_dir_all(&helpers).unwrap();
+        std::fs::write(helpers.join("node.exe"), []).unwrap();
+    }
+
+    #[test]
+    fn install_location_requires_cursor_executable_node_helper_and_product_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let install_root = dir.path().join("custom-cursor");
+        let app_dir = install_root.join("resources").join("app");
+        std::fs::create_dir_all(&app_dir).unwrap();
+
+        assert!(verified_app_dir_from_install_location("").is_none());
+        assert!(verified_app_dir_from_install_location("relative/cursor").is_none());
+        assert!(verified_app_dir_from_install_location(&install_root.to_string_lossy()).is_none());
+
+        let metadata = app_dir.join("product.json");
+        let raw = format!(
+            "  \"{}{}\"  ",
+            install_root.display(),
+            std::path::MAIN_SEPARATOR
+        );
+        std::fs::write(install_root.join("Cursor.exe"), []).unwrap();
+        write_windows_node_helper(&app_dir);
+        for invalid in ["{", "{}", r#"{"nameShort":"Another editor"}"#] {
+            std::fs::write(&metadata, invalid).unwrap();
+            assert!(
+                verified_app_dir_from_install_location(&raw).is_none(),
+                "{invalid}"
+            );
+        }
+        std::fs::write(&metadata, r#"{"nameShort":"Cursor","target":"system"}"#).unwrap();
+        assert_eq!(verified_app_dir_from_install_location(&raw), Some(app_dir));
+        std::fs::remove_file(install_root.join("Cursor.exe")).unwrap();
+        assert!(verified_app_dir_from_install_location(&raw).is_none());
+    }
+
+    #[test]
+    fn cursor_uninstall_entry_matching_handles_brands_and_excludes_other_apps() {
+        for id in CURSOR_USER_APP_IDS.into_iter().chain(CURSOR_SYSTEM_APP_IDS) {
+            assert!(is_known_cursor_uninstall_key(id));
+            assert!(is_cursor_uninstall_entry(id, None, None, None));
+        }
+        assert!(is_known_cursor_uninstall_key(
+            "{dadadada-adad-adad-adad-adadadadadad}_is1"
+        ));
+        assert!(is_cursor_uninstall_entry(
+            "OtherId_is1",
+            Some("Grok Build (User)"),
+            Some("Anysphere"),
+            Some(r"D:\Program\cursor\Cursor.exe"),
+        ));
+        assert!(is_cursor_uninstall_entry(
+            "CustomKey",
+            Some("Cursor (User)"),
+            None,
+            None,
+        ));
+        assert!(is_cursor_uninstall_entry(
+            "CustomKey",
+            Some("Custom Brand"),
+            None,
+            Some(r#""D:\Program, Apps\cursor\Cursor.exe",0"#),
+        ));
+        assert!(icon_is_cursor_exe(r"D:\Program\cursor\Cursor.exe,-1"));
+        assert!(!is_cursor_uninstall_entry(
+            "Cursor BYOK",
+            Some("Cursor BYOK"),
+            Some("cursorbyok"),
+            Some(r#""C:\Users\me\AppData\Local\Cursor BYOK\cursor-byok-desktop.exe""#),
+        ));
+        assert!(!is_cursor_uninstall_entry(
+            "{771FD6B0-FA20-440A-A002-3B3BAC16DC50}_is1",
+            Some("Microsoft Visual Studio Code (User)"),
+            Some("Microsoft Corporation"),
+            Some(r"C:\Users\me\AppData\Local\Programs\Microsoft VS Code\Code.exe"),
+        ));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_uninstall_registry_detects_custom_install_location() {
+        use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+
+        struct TempRegKey(String);
+        impl Drop for TempRegKey {
+            fn drop(&mut self) {
+                let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(&self.0);
+            }
+        }
+
+        let reg_path = format!(
+            r"Software\CursorBYOK\TestUninstall\{}",
+            uuid::Uuid::new_v4()
+        );
+        let _cleanup = TempRegKey(reg_path.clone());
+        let (uninstall, _) = RegKey::predef(HKEY_CURRENT_USER)
+            .create_subkey(&reg_path)
+            .unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let custom_root = dir.path().join("Program").join("cursor");
+        let custom_app = custom_root.join("resources").join("app");
+        write_windows_node_helper(&custom_app);
+        std::fs::write(
+            custom_app.join("product.json"),
+            json!({
+                "nameShort": "Cursor",
+                "target": "user",
+                "quality": "stable",
+                "version": "3.32.24",
+                "commit": "35373c21b6adbc9abeeaff77fdc78e2c008ba8a0",
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut pe = [0_u8; 70];
+        pe[..2].copy_from_slice(b"MZ");
+        pe[60..64].copy_from_slice(&64_u32.to_le_bytes());
+        pe[64..68].copy_from_slice(b"PE\0\0");
+        pe[68..70].copy_from_slice(&0x8664_u16.to_le_bytes());
+        std::fs::write(custom_root.join("Cursor.exe"), pe).unwrap();
+
+        // Unrelated VS Code-like entry with its own product.json must be ignored.
+        let vscode_root = dir.path().join("VSCode");
+        std::fs::create_dir_all(vscode_root.join("resources").join("app")).unwrap();
+        std::fs::write(
+            vscode_root
+                .join("resources")
+                .join("app")
+                .join("product.json"),
+            "{}",
+        )
+        .unwrap();
+        let (vscode_key, _) = uninstall.create_subkey("VSCode_is1").unwrap();
+        vscode_key
+            .set_value("DisplayName", &"Microsoft Visual Studio Code (User)")
+            .unwrap();
+        vscode_key
+            .set_value("Publisher", &"Microsoft Corporation")
+            .unwrap();
+        vscode_key
+            .set_value("InstallLocation", &format!(r"{}\", vscode_root.display()))
+            .unwrap();
+
+        // Cursor BYOK's own uninstall entry must be ignored.
+        let (byok_key, _) = uninstall.create_subkey("Cursor BYOK").unwrap();
+        byok_key.set_value("DisplayName", &"Cursor BYOK").unwrap();
+        byok_key.set_value("Publisher", &"cursorbyok").unwrap();
+        byok_key
+            .set_value("InstallLocation", &format!(r#""{}""#, dir.path().display()))
+            .unwrap();
+
+        // Exact official User AppId pointing at custom directory with trailing backslash.
+        let (cursor_key, _) = uninstall
+            .create_subkey("{DADADADA-ADAD-ADAD-ADAD-ADADADADADAD}}_is1")
+            .unwrap();
+        cursor_key
+            .set_value("DisplayName", &"Grok Build (User)")
+            .unwrap();
+        cursor_key.set_value("Publisher", &"Anysphere").unwrap();
+        cursor_key
+            .set_value("InstallLocation", &format!(r"{}\", custom_root.display()))
+            .unwrap();
+
+        let detected = find_cursor_app_in_uninstall_key(&uninstall, &CURSOR_USER_APP_IDS).unwrap();
+        assert_eq!(detected, custom_app);
+
+        // Verify CursorHarness update status reads version 3.32.24 from the detected path.
+        let store = crate::store::Store::connect(&format!(
+            "sqlite://{}",
+            dir.path().join("test.db").display()
+        ))
+        .await
+        .unwrap();
+        let harness = CursorHarness {
+            inner: Arc::new(crate::local_app::Inner {
+                native: NativeAgent::in_directory(detected.clone(), dir.path().join("native")),
+                store: store.clone(),
+                ca: CaManager::in_directory(dir.path().join("ca")),
+                ca_initialization: Mutex::new(()),
+                lifecycle: Arc::new(Mutex::new(())),
+                update: crate::local_app::update::Runtime::new(dir.path().join("updates")),
+                backend_addr: RwLock::new(None),
+                tab_mode: Arc::new(RwLock::new(Default::default())),
+                proxy: Mutex::new(ProxyRuntime::default()),
+                clients: crate::network::NetworkClients::new(store),
+            }),
+        };
+        let status = harness.cursor_update_status().await.unwrap();
+        assert!(status.supported, "{status:?}");
+        assert_eq!(status.current_version.as_deref(), Some("3.32.24"));
+
+        // If the official AppId entry is stale (missing product.json), fallback enumeration finds another valid entry.
+        cursor_key
+            .set_value(
+                "InstallLocation",
+                &format!(r"{}\", dir.path().join("deleted-cursor").display()),
+            )
+            .unwrap();
+        assert!(find_cursor_app_in_uninstall_key(&uninstall, &CURSOR_USER_APP_IDS).is_none());
+
+        let (fallback_key, _) = uninstall.create_subkey("CursorCustom_is1").unwrap();
+        fallback_key
+            .set_value("DisplayName", &"Grok Build (User)")
+            .unwrap();
+        fallback_key.set_value("Publisher", &"Anysphere").unwrap();
+        fallback_key
+            .set_value(
+                "DisplayIcon",
+                &format!(r#""{}""#, custom_root.join("Cursor.exe").display()),
+            )
+            .unwrap();
+        fallback_key
+            .set_value(
+                "InstallLocation",
+                &format!(r#""{}""#, custom_root.display()),
+            )
+            .unwrap();
+        // The official ID has the main executable and metadata but is missing the Node helper.
+        let partial = dir.path().join("partial-cursor");
+        let partial_app = partial.join("resources/app");
+        std::fs::create_dir_all(&partial_app).unwrap();
+        std::fs::write(partial.join("Cursor.exe"), pe).unwrap();
+        std::fs::copy(
+            custom_app.join("product.json"),
+            partial_app.join("product.json"),
+        )
+        .unwrap();
+        cursor_key
+            .set_value("InstallLocation", &partial.to_str().unwrap())
+            .unwrap();
+        assert_eq!(
+            find_cursor_app_in_uninstall_key(&uninstall, &CURSOR_USER_APP_IDS),
+            Some(custom_app.clone())
+        );
+        let explicit = resolve_installed_app_path(
+            Some(partial_app.clone().into_os_string()),
+            || panic!("explicit directory must bypass registry detection"),
+            || panic!("explicit directory must bypass defaults"),
+        )
+        .unwrap();
+        assert_eq!(explicit, partial_app);
+
+        // A publisher match and an executable alone must not eclipse the valid default path.
+        cursor_key.set_value("InstallLocation", &"").unwrap();
+        std::fs::write(vscode_root.join("Cursor.exe"), pe).unwrap();
+        write_windows_node_helper(&vscode_root.join("resources/app"));
+        std::fs::write(
+            vscode_root.join("resources/app/product.json"),
+            r#"{"nameShort":"Another editor"}"#,
+        )
+        .unwrap();
+        fallback_key
+            .set_value("InstallLocation", &vscode_root.to_str().unwrap())
+            .unwrap();
+        fallback_key
+            .set_value("DisplayName", &"Another editor")
+            .unwrap();
+        fallback_key
+            .set_value("DisplayIcon", &"OtherEditor.exe")
+            .unwrap();
+        let resolved = resolve_installed_app_path(
+            None,
+            || find_cursor_app_in_uninstall_key(&uninstall, &CURSOR_USER_APP_IDS),
+            || Ok(custom_app.clone()),
+        )
+        .unwrap();
+        assert_eq!(resolved, custom_app);
     }
 }
