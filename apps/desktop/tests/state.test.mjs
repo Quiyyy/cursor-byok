@@ -178,27 +178,68 @@ test("settings refresh recovers model choices without querying takeover", async 
 
 test("callsStore ignores stale out-of-order refresh responses", async () => {
   const originals = Object.fromEntries(["fetch", "window", "t"].map(key => [key, globalThis[key]]));
-  globalThis.window = { location: { protocol: "http:", hostname: "127.0.0.1" } };
+  const timers = new Set();
+  globalThis.window = {
+    location: { protocol: "http:", hostname: "127.0.0.1" },
+    setTimeout: (callback, delay) => { const timer = setTimeout(callback, delay); timers.add(timer); return timer; },
+    clearTimeout,
+  };
   globalThis.t = text => text;
-  const first = Promise.withResolvers();
-  const second = Promise.withResolvers();
-  let callIndex = 0;
+  const queue = [];
   globalThis.fetch = async () => {
-    callIndex += 1;
-    return callIndex === 1 ? first.promise : second.promise;
+    const entry = queue.shift();
+    assert(entry, "unexpected extra fetch call");
+    return entry.promise;
+  };
+  const enqueue = () => {
+    const deferred = Promise.withResolvers();
+    queue.push(deferred);
+    return deferred;
   };
   const server = await createServer({ root: fileURLToPath(new URL("../", import.meta.url)), configFile: false, server: { middlewareMode: true, watch: null }, appType: "custom" });
   try {
     const { callsStore } = await server.ssrLoadModule("/src/features/calls/state.ts");
+
+    // 1. Stale success arriving after fresh success must be ignored.
+    const staleSuccess = enqueue();
+    const freshSuccess = enqueue();
     const req1 = callsStore.refreshCalls();
     const req2 = callsStore.refreshCalls();
-    second.resolve(Response.json([{ call_id: "newer", status: "completed" }]));
+    freshSuccess.resolve(Response.json([{ call_id: "newer", status: "completed" }]));
     await req2;
     assert.deepEqual(callsStore.getSnapshot().calls.map(call => call.call_id), ["newer"]);
-    first.resolve(Response.json([{ call_id: "stale", status: "running" }]));
+    assert.equal(callsStore.getSnapshot().error, null);
+    staleSuccess.resolve(Response.json([{ call_id: "stale", status: "running" }]));
     await req1;
     assert.deepEqual(callsStore.getSnapshot().calls.map(call => call.call_id), ["newer"]);
+    assert.equal(callsStore.getSnapshot().error, null);
+
+    // 2. Stale error arriving after fresh success must not clobber calls or set error.
+    const staleError = enqueue();
+    const freshAfterError = enqueue();
+    const req3 = callsStore.refreshCalls();
+    const req4 = callsStore.refreshCalls();
+    freshAfterError.resolve(Response.json([{ call_id: "latest-ok", status: "completed" }]));
+    await req4;
+    staleError.resolve(Response.json({ message: "Stale failure" }, { status: 503 }));
+    await req3;
+    assert.deepEqual(callsStore.getSnapshot().calls.map(call => call.call_id), ["latest-ok"]);
+    assert.equal(callsStore.getSnapshot().error, null);
+
+    // 3. Stale success arriving after fresh error must not overwrite the newer error or calls.
+    const staleSuccessAfterError = enqueue();
+    const freshError = enqueue();
+    const req5 = callsStore.refreshCalls();
+    const req6 = callsStore.refreshCalls();
+    freshError.resolve(Response.json({ message: "Fresh failure" }, { status: 503 }));
+    await req6;
+    assert.equal(callsStore.getSnapshot().error, "Fresh failure");
+    staleSuccessAfterError.resolve(Response.json([{ call_id: "stale-after-error", status: "running" }]));
+    await req5;
+    assert.equal(callsStore.getSnapshot().error, "Fresh failure");
+    assert.deepEqual(callsStore.getSnapshot().calls.map(call => call.call_id), ["latest-ok"]);
   } finally {
+    timers.forEach(clearTimeout);
     Object.assign(globalThis, originals);
     await server.close();
   }

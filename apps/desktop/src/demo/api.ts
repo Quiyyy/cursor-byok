@@ -260,6 +260,53 @@ export function installDemoApi() {
     }
     return json({ message: `Unhandled demo endpoint: ${method} ${path}` }, 404);
   };
+
+  const NativeEventSource = window.EventSource;
+  if (typeof NativeEventSource === "function") {
+    class DemoEventSource extends EventTarget {
+      static readonly CONNECTING = NativeEventSource.CONNECTING;
+      static readonly OPEN = NativeEventSource.OPEN;
+      static readonly CLOSED = NativeEventSource.CLOSED;
+      readonly CONNECTING = NativeEventSource.CONNECTING;
+      readonly OPEN = NativeEventSource.OPEN;
+      readonly CLOSED = NativeEventSource.CLOSED;
+      readonly url: string;
+      readonly withCredentials: boolean;
+      readyState: number = NativeEventSource.CONNECTING;
+      onopen: ((this: EventSource, event: Event) => unknown) | null = null;
+      onmessage: ((this: EventSource, event: MessageEvent) => unknown) | null = null;
+      onerror: ((this: EventSource, event: Event) => unknown) | null = null;
+      private openTimer: number | null = null;
+
+      constructor(url: string | URL, init?: EventSourceInit) {
+        super();
+        const resolved = new URL(String(url), window.location.href);
+        this.url = resolved.href;
+        this.withCredentials = Boolean(init?.withCredentials);
+        if (!resolved.pathname.startsWith(API_ROOT)) {
+          return new NativeEventSource(url, init) as unknown as DemoEventSource;
+        }
+        this.openTimer = window.setTimeout(() => {
+          this.openTimer = null;
+          if (this.readyState === this.CLOSED) return;
+          this.readyState = this.OPEN;
+          const event = new Event("open");
+          this.onopen?.call(this as unknown as EventSource, event);
+          this.dispatchEvent(event);
+        }, 0);
+      }
+
+      close() {
+        if (this.openTimer !== null) {
+          window.clearTimeout(this.openTimer);
+          this.openTimer = null;
+        }
+        this.readyState = this.CLOSED;
+      }
+    }
+
+    window.EventSource = DemoEventSource as unknown as typeof EventSource;
+  }
 }
 
 function demoDelay(signal?: AbortSignal | null) {

@@ -163,7 +163,7 @@ impl App {
             })
             .into_future();
         let startup = harness.restore_on_start();
-        let cleanup_streams = router_shutdown.clone();
+        let cleanup_streams = router_shutdown;
         let cleanup = async {
             cleanup_streams.cancel();
             harness.disable().await
@@ -413,7 +413,7 @@ mod tests {
                 graceful_streams.cancel();
             })
             .into_future();
-        let cleanup_streams = router_shutdown.clone();
+        let cleanup_streams = router_shutdown;
         let running = tokio::spawn(serve_lifecycle(
             server,
             async { Ok(()) },

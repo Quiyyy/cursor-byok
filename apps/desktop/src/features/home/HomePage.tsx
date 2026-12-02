@@ -64,6 +64,7 @@ export function HomePage() {
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [onboardingDismissed, setOnboardingDismissed] = useState(readOnboardingDismissed);
   const [confirmedSuccessEpoch, setConfirmedSuccessEpoch] = useState<string | null>(null);
+  const [resolvedHasSuccessfulCalls, setResolvedHasSuccessfulCalls] = useState<boolean | null>(null);
   const overviewRevision = useOverviewRevision();
   const overviewEpoch = `${refreshVersion}:${overviewRevision}`;
   const selectedRange = useMemo(() => preset === "custom" ? customRange : presetRange(preset), [preset, customRange, refreshVersion]);
@@ -151,9 +152,19 @@ export function HomePage() {
   const modelOptions = configuredModelOptions(models, plugins, locale);
   const hasModels = modelOptions.length > 0;
   const takeoverActive = cursorHarness?.integration === "enabled";
-  const hasSuccessfulCalls = knownSuccessfulCall
-    || (unfilteredCurrentLoaded && unfilteredOverview.metrics.successful_calls > 0);
-  const onboardingReady = onboardingDismissed || knownSuccessfulCall || unfilteredCurrentLoaded;
+  const currentEpochHasSuccessfulCalls = knownSuccessfulCall
+    ? true
+    : unfilteredCurrentLoaded
+      ? unfilteredOverview.metrics.successful_calls > 0
+      : null;
+  useEffect(() => {
+    if (currentEpochHasSuccessfulCalls !== null && resolvedHasSuccessfulCalls !== currentEpochHasSuccessfulCalls) {
+      setResolvedHasSuccessfulCalls(currentEpochHasSuccessfulCalls);
+    }
+  }, [currentEpochHasSuccessfulCalls, resolvedHasSuccessfulCalls]);
+  const effectiveHasSuccessfulCalls = currentEpochHasSuccessfulCalls ?? resolvedHasSuccessfulCalls;
+  const hasSuccessfulCalls = effectiveHasSuccessfulCalls === true;
+  const onboardingReady = onboardingDismissed || effectiveHasSuccessfulCalls !== null;
   const showOnboarding = !onboardingDismissed && onboardingReady && (!hasModels || !takeoverActive || !hasSuccessfulCalls);
 
   const sections: VirtualPageSection[] = [

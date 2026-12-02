@@ -542,3 +542,80 @@ test("lazy kept-alive routes preserve state, lazy-load settings categories, and 
   }).toBeTruthy();
   expect(errors).toEqual([]);
 });
+
+test("settings network tab fetches proxy and tab settings once each without self-cancellation", async ({ page, app }) => {
+  let proxyRequests = 0;
+  let tabRequests = 0;
+  const tabSeen = Promise.withResolvers();
+  const releaseTab = Promise.withResolvers();
+
+  await page.route("**/__byok-api__/api/settings/proxy", async route => {
+    proxyRequests += 1;
+    const response = await route.fetch();
+    await route.fulfill({ response });
+  });
+  await page.route("**/__byok-api__/api/settings/tab", async route => {
+    tabRequests += 1;
+    tabSeen.resolve();
+    await releaseTab.promise;
+    const response = await route.fetch();
+    await route.fulfill({ response });
+  });
+
+  await page.goto(`${app.origin}/__byok-api__/#/settings`);
+  await expect(page.getByRole("heading", { name: "设置", exact: true })).toBeVisible();
+  expect(proxyRequests).toBe(0);
+  expect(tabRequests).toBe(0);
+
+  await page.getByRole("button", { name: "网络", exact: true }).click();
+  // Proxy resolves while tab is still in flight; resolving proxy must NOT cancel and re-fetch tab.
+  await expect(page.getByText("默认", { exact: true })).toBeVisible();
+  await tabSeen.promise;
+  releaseTab.resolve();
+  await expect(page.getByText("官方直连", { exact: true })).toBeVisible();
+  await page.waitForTimeout(150);
+  expect(proxyRequests).toBe(1);
+  expect(tabRequests).toBe(1);
+});
+
+test("home onboarding card stays visible without unmounting during refresh and transient refresh failure", async ({ page, app }) => {
+  await page.route("**/api/harness/cursor/status", route => route.fulfill({
+    json: { ca: "ready", integration: "disabled", settings_applied: false },
+  }));
+
+  await page.goto(`${app.origin}/__byok-api__/#/`);
+  await expect(page.getByText("快速开始", { exact: true })).toBeVisible();
+  await expect(page.getByText("建议验证", { exact: true })).toBeVisible();
+  await page.getByText("快速开始", { exact: true }).evaluate((el) => { el.dataset.mountedBeforeRefresh = "1"; });
+
+  // Hold the next refresh in flight and fail it transiently; onboarding must neither unmount nor vanish.
+  let intercepted = 0;
+  const refreshInFlight = Promise.withResolvers();
+  const releaseRefresh = Promise.withResolvers();
+  await page.route(/\/__byok-api__\/api\/overview(\?.*)?$/, async route => {
+    intercepted += 1;
+    refreshInFlight.resolve();
+    await releaseRefresh.promise;
+    await route.fulfill({ status: 503, json: { message: "Temporary overview failure" } });
+  });
+
+  await page.getByRole("button", { name: "自定义", exact: true }).click();
+  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  await refreshInFlight.promise;
+  await expect(page.locator("[data-mounted-before-refresh='1']")).toBeVisible();
+  await expect(page.getByText("建议验证", { exact: true })).toBeVisible();
+
+  releaseRefresh.resolve();
+  await expect(page.getByText("Temporary overview failure", { exact: true }).first()).toBeVisible();
+  await expect(page.locator("[data-mounted-before-refresh='1']")).toBeVisible();
+  await expect(page.getByText("建议验证", { exact: true })).toBeVisible();
+  expect(intercepted).toBeGreaterThanOrEqual(1);
+
+  // Subsequent healthy refresh keeps the same onboarding card mounted without flashing.
+  await page.unroute(/\/__byok-api__\/api\/overview(\?.*)?$/);
+  await page.getByRole("button", { name: "自定义", exact: true }).click();
+  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  await expect(page.getByRole("radio", { name: "30 天", exact: true })).toBeEnabled();
+  await expect(page.locator("[data-mounted-before-refresh='1']")).toBeVisible();
+  await expect(page.getByText("建议验证", { exact: true })).toBeVisible();
+});

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useKeepAliveContext } from "keepalive-for-react";
 import { api } from "../../shared/api";
 import { CallTable } from "./CallTable";
@@ -22,8 +22,6 @@ export function CallsPage() {
   const keepAlive = useKeepAliveContext();
   const isPageActive = keepAlive._cacheKey ? keepAlive.active : true;
   const { calls, loaded, error } = useCallsStore();
-  const hasRunningCallsRef = useRef(false);
-  hasRunningCallsRef.current = calls.some((call) => call.status === "running");
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [showFilters, setShowFilters] = useState(false);
@@ -40,6 +38,7 @@ export function CallsPage() {
     let eventSource: EventSource | null = null;
     let debounceTimer: number | null = null;
     let fallbackTimer: number | null = null;
+    let fallbackPollInFlight = false;
     let sseDisconnected = false;
 
     const clearDebounceTimer = () => {
@@ -78,13 +77,18 @@ export function CallsPage() {
     };
 
     const scheduleFallbackPoll = () => {
-      if (disposed || !sseDisconnected || document.visibilityState !== "visible" || fallbackTimer !== null) return;
-      const delay = hasRunningCallsRef.current ? FALLBACK_RUNNING_POLL_MS : FALLBACK_IDLE_POLL_MS;
+      if (disposed || !sseDisconnected || document.visibilityState !== "visible" || fallbackTimer !== null || fallbackPollInFlight) return;
+      const delay = callsStore.getSnapshot().calls.some((call) => call.status === "running")
+        ? FALLBACK_RUNNING_POLL_MS
+        : FALLBACK_IDLE_POLL_MS;
       fallbackTimer = window.setTimeout(() => {
         fallbackTimer = null;
         if (disposed || !sseDisconnected || document.visibilityState !== "visible") return;
-        refreshCalls();
-        scheduleFallbackPoll();
+        fallbackPollInFlight = true;
+        void callsStore.refreshCalls().finally(() => {
+          fallbackPollInFlight = false;
+          scheduleFallbackPoll();
+        });
       }, delay);
     };
 
