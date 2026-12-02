@@ -88,14 +88,90 @@ struct PluginWorkerInner {
     directory: PathBuf,
     entry: PathBuf,
     loader: PluginDefinitionLoader,
-    host: HostContext,
+    network_hosts: Arc<HashSet<String>>,
+    clients: NetworkClients,
     process: Mutex<Option<WorkerProcess>>,
-    pending: Pending,
 }
 
 struct WorkerProcess {
     child: Child,
-    stdin: Arc<Mutex<ChildStdin>>,
+    session: Arc<WorkerSession>,
+}
+
+/// 单次 Deno 子进程实例独占的运行时状态;重启后新旧进程互不干扰。
+struct WorkerSession<W = ChildStdin> {
+    stdin: Arc<Mutex<W>>,
+    pending: Pending,
+    host: HostContext,
+    exited: AtomicBool,
+}
+
+type RegisteredStream = (
+    mpsc::Receiver<serde_json::Value>,
+    oneshot::Receiver<Result<serde_json::Value>>,
+    Arc<Notify>,
+);
+
+impl<W> WorkerSession<W> {
+    fn new(
+        plugin_id: String,
+        network_hosts: Arc<HashSet<String>>,
+        clients: NetworkClients,
+        stdin: W,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            stdin: Arc::new(Mutex::new(stdin)),
+            pending: Arc::new(Mutex::new(HashMap::new())),
+            host: HostContext {
+                plugin_id,
+                network_hosts,
+                clients,
+                invocations: Arc::new(Mutex::new(HashMap::new())),
+                streams: Arc::new(Mutex::new(HashMap::new())),
+            },
+            exited: AtomicBool::new(false),
+        })
+    }
+
+    /// 在持锁检查 `exited` 后原子登记一次调用,确保与 `fail_pending` 之间不存在孤儿条目窗口。
+    async fn try_register(
+        &self,
+        id: &str,
+        cancellation: CancellationToken,
+        recorder: Option<CallRecorder>,
+    ) -> std::result::Result<RegisteredStream, Option<CallRecorder>> {
+        let mut pending = self.pending.lock().await;
+        if self.exited.load(Ordering::Acquire) {
+            return Err(recorder);
+        }
+        let (events_tx, events_rx) = mpsc::channel(PLUGIN_EVENT_CHANNEL_CAPACITY);
+        let (result_tx, result_rx) = oneshot::channel();
+        let space_available = Arc::new(Notify::new());
+        self.host.invocations.lock().await.insert(
+            id.to_owned(),
+            Arc::new(InvocationState {
+                cancellation: cancellation.clone(),
+                recorder,
+                recorder_claimed: AtomicBool::new(false),
+                events: events_tx.downgrade(),
+                space_available: space_available.clone(),
+            }),
+        );
+        pending.insert(
+            id.to_owned(),
+            PendingStream {
+                events: events_tx,
+                result: result_tx,
+                cancellation,
+            },
+        );
+        Ok((events_rx, result_rx, space_available))
+    }
+
+    async fn cleanup(&self, id: &str) {
+        self.pending.lock().await.remove(id);
+        self.host.invocations.lock().await.remove(id);
+    }
 }
 
 struct InvocationState {
@@ -136,28 +212,22 @@ impl PluginWorker {
         let plugin_id = plugin.manifest.id.clone();
         Self {
             inner: Arc::new(PluginWorkerInner {
-                host: HostContext {
-                    plugin_id: plugin_id.clone(),
-                    network_hosts: Arc::new(
-                        plugin
-                            .manifest
-                            .permissions
-                            .network
-                            .iter()
-                            .map(|host| host.to_ascii_lowercase())
-                            .collect(),
-                    ),
-                    clients,
-                    invocations: Arc::new(Mutex::new(HashMap::new())),
-                    streams: Arc::new(Mutex::new(HashMap::new())),
-                },
                 plugin_id,
                 executable,
                 directory: plugin.directory.clone(),
                 entry: plugin.entry.clone(),
                 loader,
+                network_hosts: Arc::new(
+                    plugin
+                        .manifest
+                        .permissions
+                        .network
+                        .iter()
+                        .map(|host| host.to_ascii_lowercase())
+                        .collect(),
+                ),
+                clients,
                 process: Mutex::new(None),
-                pending: Arc::new(Mutex::new(HashMap::new())),
             }),
         }
     }
@@ -209,60 +279,49 @@ impl PluginWorker {
             params: &params,
         })?;
         let request_cancellation = cancellation.child_token();
-        let (events_tx, events_rx) = mpsc::channel(PLUGIN_EVENT_CHANNEL_CAPACITY);
-        let (result_tx, result_rx) = oneshot::channel();
-        let space_available = Arc::new(Notify::new());
-        self.inner.host.invocations.lock().await.insert(
-            id.clone(),
-            Arc::new(InvocationState {
-                cancellation: request_cancellation.clone(),
-                recorder,
-                recorder_claimed: AtomicBool::new(false),
-                events: events_tx.downgrade(),
-                space_available: space_available.clone(),
-            }),
-        );
-        self.inner.pending.lock().await.insert(
-            id.clone(),
-            PendingStream {
-                events: events_tx,
-                result: result_tx,
-                cancellation: request_cancellation.clone(),
-            },
-        );
-        let send_result = async {
-            let stdin = self.stdin().await?;
-            write_bytes(&stdin, &payload).await
-        }
-        .await;
-        if let Err(error) = send_result {
+        let (session, events_rx, result_rx, space_available) = {
+            let mut attempt_recorder = recorder;
+            let mut registered = None;
+            for _ in 0..2 {
+                let session = self.session().await?;
+                match session
+                    .try_register(&id, request_cancellation.clone(), attempt_recorder.take())
+                    .await
+                {
+                    Ok((events_rx, result_rx, space_available)) => {
+                        registered = Some((session, events_rx, result_rx, space_available));
+                        break;
+                    }
+                    Err(returned_recorder) => {
+                        attempt_recorder = returned_recorder;
+                    }
+                }
+            }
+            registered.ok_or_else(|| {
+                Error::Provider(format!("plugin '{}' worker exited", self.inner.plugin_id))
+            })?
+        };
+        if let Err(error) = write_bytes(&session.stdin, &payload).await {
             request_cancellation.cancel();
-            self.cleanup(&id).await;
+            session.cleanup(&id).await;
             return Err(error);
         }
 
-        // 取消监视:通知 Worker,同时中止该请求挂起的宿主网络调用。
+        // 取消监视:通知所属子进程 Worker,同时中止该请求挂起的宿主网络调用。
         // request_cancellation 既是外部 cancellation 的子令牌(父取消时同步级联),
         // 也在 WorkerStream Drop 时直接触发,子取消不会反向取消外部令牌。
-        let inner = self.inner.clone();
         let request_id = id.clone();
         let watcher_cancellation = request_cancellation.clone();
         tokio::spawn(async move {
             watcher_cancellation.cancelled().await;
-            let pending = inner.pending.lock().await.remove(&request_id);
+            let pending = session.pending.lock().await.remove(&request_id);
             if let Some(stream) = pending {
-                let stdin = inner
-                    .process
-                    .lock()
-                    .await
-                    .as_ref()
-                    .map(|process| process.stdin.clone());
-                if let Some(stdin) = stdin {
-                    let _ = write_message(&stdin, &HostMessage::cancel(&request_id)).await;
+                if !session.exited.load(Ordering::Acquire) {
+                    let _ = write_message(&session.stdin, &HostMessage::cancel(&request_id)).await;
                 }
                 let _ = stream.result.send(Err(Error::Cancelled));
             }
-            inner.host.invocations.lock().await.remove(&request_id);
+            session.host.invocations.lock().await.remove(&request_id);
         });
         Ok(WorkerStream {
             events: events_rx,
@@ -273,32 +332,26 @@ impl PluginWorker {
     }
 
     pub async fn stop(&self) {
-        if let Some(mut process) = self.inner.process.lock().await.take() {
+        let process = self.inner.process.lock().await.take();
+        if let Some(mut process) = process {
             let _ = process.child.kill().await;
+            fail_pending(&process.session, "plugin worker stopped").await;
         }
-        fail_pending(
-            &self.inner.pending,
-            &self.inner.host,
-            "plugin worker stopped",
-        )
-        .await;
     }
 
-    async fn cleanup(&self, id: &str) {
-        self.inner.pending.lock().await.remove(id);
-        self.inner.host.invocations.lock().await.remove(id);
-    }
-
-    async fn stdin(&self) -> Result<Arc<Mutex<ChildStdin>>> {
+    async fn session(&self) -> Result<Arc<WorkerSession>> {
         let mut process = self.inner.process.lock().await;
         let dead = match process.as_mut() {
-            Some(current) => current
-                .child
-                .try_wait()
-                .map_err(|error| {
-                    Error::Config(format!("cannot check plugin worker status: {error}"))
-                })?
-                .is_some(),
+            Some(current) => {
+                current.session.exited.load(Ordering::Acquire)
+                    || current
+                        .child
+                        .try_wait()
+                        .map_err(|error| {
+                            Error::Config(format!("cannot check plugin worker status: {error}"))
+                        })?
+                        .is_some()
+            }
             None => true,
         };
         if dead {
@@ -307,7 +360,7 @@ impl PluginWorker {
         Ok(process
             .as_ref()
             .expect("plugin worker was started")
-            .stdin
+            .session
             .clone())
     }
 
@@ -347,10 +400,10 @@ impl PluginWorker {
                 self.inner.executable.display()
             ))
         })?;
-        let stdin =
-            Arc::new(Mutex::new(child.stdin.take().ok_or_else(|| {
-                Error::Config("cannot open plugin worker stdin".into())
-            })?));
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| Error::Config("cannot open plugin worker stdin".into()))?;
         let stdout = child
             .stdout
             .take()
@@ -359,25 +412,20 @@ impl PluginWorker {
             .stderr
             .take()
             .ok_or_else(|| Error::Config("cannot open plugin worker stderr".into()))?;
-        spawn_stdout_reader(
+        let session = WorkerSession::new(
             self.inner.plugin_id.clone(),
-            stdout,
-            stdin.clone(),
-            self.inner.pending.clone(),
-            self.inner.host.clone(),
+            self.inner.network_hosts.clone(),
+            self.inner.clients.clone(),
+            stdin,
         );
+        spawn_stdout_reader(self.inner.plugin_id.clone(), stdout, session.clone());
         spawn_stderr_reader(self.inner.plugin_id.clone(), stderr);
-        Ok(WorkerProcess { child, stdin })
+        Ok(WorkerProcess { child, session })
     }
 }
 
-fn spawn_stdout_reader<R, W>(
-    plugin_id: String,
-    stdout: R,
-    stdin: Arc<Mutex<W>>,
-    pending: Pending,
-    host: HostContext,
-) where
+fn spawn_stdout_reader<R, W>(plugin_id: String, stdout: R, session: Arc<WorkerSession<W>>)
+where
     R: AsyncRead + Unpin + Send + 'static,
     W: AsyncWrite + Unpin + Send + 'static,
 {
@@ -393,7 +441,7 @@ fn spawn_stdout_reader<R, W>(
             };
             match message {
                 WorkerMessage::Result { id, result, error } => {
-                    if let Some(stream) = pending.lock().await.remove(&id) {
+                    if let Some(stream) = session.pending.lock().await.remove(&id) {
                         let value = match error {
                             Some(error) => {
                                 Err(Error::Provider(format!("plugin '{plugin_id}': {error}")))
@@ -406,7 +454,7 @@ fn spawn_stdout_reader<R, W>(
                 }
                 WorkerMessage::Event { id, event } => {
                     let overflowed = {
-                        let mut pending = pending.lock().await;
+                        let mut pending = session.pending.lock().await;
                         match pending.get(&id) {
                             Some(stream) => match stream.events.try_send(event) {
                                 Ok(()) | Err(mpsc::error::TrySendError::Closed(_)) => None,
@@ -420,7 +468,7 @@ fn spawn_stdout_reader<R, W>(
                         let _ = stream.result.send(Err(Error::Provider(format!(
                             "plugin '{plugin_id}' event queue overflowed: consumer fell behind"
                         ))));
-                        let stdin = stdin.clone();
+                        let stdin = session.stdin.clone();
                         tokio::spawn(async move {
                             let _ = write_message(&stdin, &HostMessage::cancel(&id)).await;
                         });
@@ -432,8 +480,8 @@ fn spawn_stdout_reader<R, W>(
                     method,
                     params,
                 } => {
-                    let host = host.clone();
-                    let stdin = stdin.clone();
+                    let host = session.host.clone();
+                    let stdin = session.stdin.clone();
                     tokio::spawn(async move {
                         let result = host.call(&request_id, &method, params).await;
                         match result {
@@ -452,12 +500,7 @@ fn spawn_stdout_reader<R, W>(
                 }
             }
         }
-        fail_pending(
-            &pending,
-            &host,
-            &format!("plugin '{plugin_id}' worker exited"),
-        )
-        .await;
+        fail_pending(&session, &format!("plugin '{plugin_id}' worker exited")).await;
     });
 }
 
@@ -497,15 +540,19 @@ async fn write_message<W: AsyncWrite + Unpin, P: Serialize + ?Sized>(
     write_bytes(stdin, &bytes).await
 }
 
-async fn fail_pending(pending: &Pending, host: &HostContext, message: &str) {
-    let streams = std::mem::take(&mut *pending.lock().await);
+async fn fail_pending<W>(session: &WorkerSession<W>, message: &str) {
+    let streams = {
+        let mut pending = session.pending.lock().await;
+        session.exited.store(true, Ordering::Release);
+        std::mem::take(&mut *pending)
+    };
     for stream in streams.values() {
         stream.cancellation.cancel();
     }
-    for state in std::mem::take(&mut *host.invocations.lock().await).into_values() {
+    for state in std::mem::take(&mut *session.host.invocations.lock().await).into_values() {
         state.cancellation.cancel();
     }
-    host.streams.lock().await.clear();
+    session.host.streams.lock().await.clear();
     for stream in streams.into_values() {
         let _ = stream.result.send(Err(Error::Provider(message.into())));
     }
@@ -519,11 +566,9 @@ mod tests {
     use crate::store::Store;
 
     struct DuplexWorker {
-        pending: Pending,
-        host: HostContext,
+        session: Arc<WorkerSession<tokio::io::DuplexStream>>,
         worker_stdout: tokio::io::DuplexStream,
         worker_stdin: tokio::io::BufReader<tokio::io::DuplexStream>,
-        host_stdin: Arc<Mutex<tokio::io::DuplexStream>>,
         _dir: tempfile::TempDir,
     }
 
@@ -536,30 +581,19 @@ mod tests {
             ))
             .await
             .unwrap();
-            let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
-            let host = HostContext {
-                plugin_id: "test-plugin".into(),
-                network_hosts: Arc::new(HashSet::new()),
-                clients: NetworkClients::new(store),
-                invocations: Arc::new(Mutex::new(HashMap::new())),
-                streams: Arc::new(Mutex::new(HashMap::new())),
-            };
             let (host_stdout, worker_stdout) = tokio::io::duplex(256 * 1024);
             let (host_stdin_stream, worker_stdin_stream) = tokio::io::duplex(256 * 1024);
-            let host_stdin = Arc::new(Mutex::new(host_stdin_stream));
-            spawn_stdout_reader(
+            let session = WorkerSession::new(
                 "test-plugin".into(),
-                host_stdout,
-                host_stdin.clone(),
-                pending.clone(),
-                host.clone(),
+                Arc::new(HashSet::new()),
+                NetworkClients::new(store),
+                host_stdin_stream,
             );
+            spawn_stdout_reader("test-plugin".into(), host_stdout, session.clone());
             Self {
-                pending,
-                host,
+                session,
                 worker_stdout,
                 worker_stdin: tokio::io::BufReader::new(worker_stdin_stream),
-                host_stdin,
                 _dir: dir,
             }
         }
@@ -570,39 +604,25 @@ mod tests {
             cancellation: CancellationToken,
         ) -> (WorkerStream, CancellationToken) {
             let request_cancellation = cancellation.child_token();
-            let (events_tx, events_rx) = mpsc::channel(PLUGIN_EVENT_CHANNEL_CAPACITY);
-            let (result_tx, result_rx) = oneshot::channel();
-            let space_available = Arc::new(Notify::new());
-            self.host.invocations.lock().await.insert(
-                id.to_owned(),
-                Arc::new(InvocationState {
-                    cancellation: request_cancellation.clone(),
-                    recorder: None,
-                    recorder_claimed: AtomicBool::new(false),
-                    events: events_tx.downgrade(),
-                    space_available: space_available.clone(),
-                }),
-            );
-            self.pending.lock().await.insert(
-                id.to_owned(),
-                PendingStream {
-                    events: events_tx,
-                    result: result_tx,
-                    cancellation: request_cancellation.clone(),
-                },
-            );
-            let pending = self.pending.clone();
-            let host = self.host.clone();
-            let stdin = self.host_stdin.clone();
+            let (events_rx, result_rx, space_available) = self
+                .session
+                .try_register(id, request_cancellation.clone(), None)
+                .await
+                .ok()
+                .expect("active session must accept registration");
+            let session = self.session.clone();
             let request_id = id.to_owned();
             let watcher_cancel = request_cancellation.clone();
             tokio::spawn(async move {
                 watcher_cancel.cancelled().await;
-                if let Some(stream) = pending.lock().await.remove(&request_id) {
-                    let _ = write_message(&stdin, &HostMessage::cancel(&request_id)).await;
+                if let Some(stream) = session.pending.lock().await.remove(&request_id) {
+                    if !session.exited.load(Ordering::Acquire) {
+                        let _ =
+                            write_message(&session.stdin, &HostMessage::cancel(&request_id)).await;
+                    }
                     let _ = stream.result.send(Err(Error::Cancelled));
                 }
-                host.invocations.lock().await.remove(&request_id);
+                session.host.invocations.lock().await.remove(&request_id);
             });
             (
                 WorkerStream {
@@ -638,7 +658,7 @@ mod tests {
             tokio::time::timeout(Duration::from_secs(5), async {
                 loop {
                     let buffered = {
-                        let pending = self.pending.lock().await;
+                        let pending = self.session.pending.lock().await;
                         let stream = pending.get(id).expect("request must stay pending");
                         PLUGIN_EVENT_CHANNEL_CAPACITY - stream.events.capacity()
                     };
@@ -660,7 +680,9 @@ mod tests {
         ) -> (usize, String) {
             let mut emitted = 0_usize;
             loop {
-                let available = self.pending.lock().await[request_id].events.capacity();
+                let available = self.session.pending.lock().await[request_id]
+                    .events
+                    .capacity();
                 *call_seq += 1;
                 let host_id = format!("{request_id}:host:{}", *call_seq);
                 self.emit_worker_line(serde_json::json!({
@@ -738,7 +760,7 @@ mod tests {
         drop(lines_b_tx);
 
         {
-            let mut streams = harness.host.streams.lock().await;
+            let mut streams = harness.session.host.streams.lock().await;
             streams.insert("stream-a".into(), Arc::new(Mutex::new(lines_a_rx)));
             streams.insert("stream-b".into(), Arc::new(Mutex::new(lines_b_rx)));
         }
@@ -902,7 +924,9 @@ mod tests {
         }
         harness.wait_for_buffered("req-a", prefill).await;
         assert_eq!(
-            harness.pending.lock().await["req-a"].events.capacity(),
+            harness.session.pending.lock().await["req-a"]
+                .events
+                .capacity(),
             STREAM_BACKPRESSURE_HEADROOM
         );
 
@@ -912,6 +936,7 @@ mod tests {
         }
         drop(lines_tx);
         harness
+            .session
             .host
             .streams
             .lock()
@@ -963,7 +988,10 @@ mod tests {
             "parallel tool burst under backpressure must not overflow or cancel"
         );
         assert!(
-            harness.pending.lock().await["req-a"].events.capacity() < STREAM_BACKPRESSURE_HEADROOM
+            harness.session.pending.lock().await["req-a"]
+                .events
+                .capacity()
+                < STREAM_BACKPRESSURE_HEADROOM
         );
 
         // The very next stream.read must pause on backpressure until the consumer drains.
@@ -1157,6 +1185,7 @@ mod tests {
                 }
             });
             harness
+                .session
                 .host
                 .streams
                 .lock()
@@ -1217,8 +1246,9 @@ mod tests {
             // Both streams and invocations maps must be completely cleaned up, releasing the producer.
             tokio::time::timeout(Duration::from_secs(5), async {
                 loop {
-                    let streams_empty = harness.host.streams.lock().await.is_empty();
-                    let invocations_empty = harness.host.invocations.lock().await.is_empty();
+                    let streams_empty = harness.session.host.streams.lock().await.is_empty();
+                    let invocations_empty =
+                        harness.session.host.invocations.lock().await.is_empty();
                     if streams_empty && invocations_empty {
                         break;
                     }
@@ -1272,6 +1302,7 @@ mod tests {
             .await;
         let (lines_tx, lines_rx) = mpsc::channel::<Result<String>>(16);
         harness
+            .session
             .host
             .streams
             .lock()
@@ -1280,7 +1311,7 @@ mod tests {
 
         // Close worker stdout to simulate an abrupt worker crash/exit.
         let DuplexWorker {
-            host,
+            session,
             worker_stdout,
             ..
         } = harness;
@@ -1294,12 +1325,142 @@ mod tests {
             item,
             WorkerStreamItem::Result(Err(Error::Provider(ref msg))) if msg.contains("worker exited")
         ));
+        assert!(session.exited.load(Ordering::Acquire));
         assert!(cancel_a.is_cancelled());
-        assert!(host.streams.lock().await.is_empty());
-        assert!(host.invocations.lock().await.is_empty());
+        assert!(session.host.streams.lock().await.is_empty());
+        assert!(session.host.invocations.lock().await.is_empty());
         assert!(
             lines_tx.is_closed(),
             "cleared host stream must drop its receiver so upstream pumps exit"
+        );
+    }
+
+    #[tokio::test]
+    async fn old_session_exit_does_not_affect_new_session_state() {
+        let old_worker = DuplexWorker::start().await;
+        let (mut old_stream, old_cancel) = old_worker
+            .register_request("req-old", CancellationToken::new())
+            .await;
+        let (old_lines_tx, old_lines_rx) = mpsc::channel::<Result<String>>(16);
+        old_worker
+            .session
+            .host
+            .streams
+            .lock()
+            .await
+            .insert("stream-old".into(), Arc::new(Mutex::new(old_lines_rx)));
+
+        // A freshly spawned worker session registers an active request and stream BEFORE
+        // the old worker's stdout reader reaches EOF.
+        let mut new_worker = DuplexWorker::start().await;
+        let (mut new_stream, new_cancel) = new_worker
+            .register_request("req-new", CancellationToken::new())
+            .await;
+        let (new_lines_tx, new_lines_rx) = mpsc::channel::<Result<String>>(16);
+        new_lines_tx.send(Ok("fresh-line".into())).await.unwrap();
+        new_worker
+            .session
+            .host
+            .streams
+            .lock()
+            .await
+            .insert("stream-new".into(), Arc::new(Mutex::new(new_lines_rx)));
+
+        // Old worker stdout hits EOF, invoking fail_pending on the old session.
+        let DuplexWorker {
+            session: old_session,
+            worker_stdout: old_stdout,
+            ..
+        } = old_worker;
+        drop(old_stdout);
+
+        let old_item = tokio::time::timeout(Duration::from_secs(5), old_stream.recv())
+            .await
+            .expect("old request must fail on old session exit")
+            .expect("old request must yield Result");
+        assert!(matches!(
+            old_item,
+            WorkerStreamItem::Result(Err(Error::Provider(ref msg))) if msg.contains("worker exited")
+        ));
+        assert!(old_session.exited.load(Ordering::Acquire));
+        assert!(old_cancel.is_cancelled());
+        assert!(old_session.pending.lock().await.is_empty());
+        assert!(old_session.host.invocations.lock().await.is_empty());
+        assert!(old_session.host.streams.lock().await.is_empty());
+        assert!(old_lines_tx.is_closed());
+
+        // Late registration on the exited old session must be rejected without leaking state.
+        assert!(old_session
+            .try_register("req-late", CancellationToken::new(), None)
+            .await
+            .is_err());
+        assert!(old_session.pending.lock().await.is_empty());
+        assert!(old_session.host.invocations.lock().await.is_empty());
+
+        // New session's pending, invocations, and streams must remain completely untouched.
+        assert!(!new_worker.session.exited.load(Ordering::Acquire));
+        assert!(!new_cancel.is_cancelled());
+        assert!(new_worker
+            .session
+            .pending
+            .lock()
+            .await
+            .contains_key("req-new"));
+        assert!(new_worker
+            .session
+            .host
+            .invocations
+            .lock()
+            .await
+            .contains_key("req-new"));
+        assert!(new_worker
+            .session
+            .host
+            .streams
+            .lock()
+            .await
+            .contains_key("stream-new"));
+        assert!(!new_lines_tx.is_closed());
+
+        // New session continues serving stream.read, events, and completion normally.
+        drop(new_lines_tx);
+        new_worker
+            .emit_worker_line(serde_json::json!({
+                "type": "host_call",
+                "id": "new:1",
+                "requestId": "req-new",
+                "method": "network.stream.read",
+                "params": { "streamId": "stream-new" }
+            }))
+            .await;
+        let reply = new_worker.read_host_message().await;
+        assert_eq!(reply["type"], "host_result", "{reply}");
+        assert_eq!(reply["result"]["lines"], serde_json::json!(["fresh-line"]));
+        new_worker
+            .emit_worker_line(serde_json::json!({
+                "type": "event",
+                "id": "req-new",
+                "event": { "type": "text-delta", "text": "fresh-line" }
+            }))
+            .await;
+        new_worker
+            .emit_worker_line(serde_json::json!({
+                "type": "result",
+                "id": "req-new",
+                "result": { "status": "completed" }
+            }))
+            .await;
+        let event = tokio::time::timeout(Duration::from_secs(5), new_stream.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(event, WorkerStreamItem::Event(ref v) if v["text"] == "fresh-line"));
+        let result = tokio::time::timeout(Duration::from_secs(5), new_stream.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(result, WorkerStreamItem::Result(Ok(ref v)) if v["status"] == "completed")
         );
     }
 }
