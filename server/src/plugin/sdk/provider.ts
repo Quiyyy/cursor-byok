@@ -96,6 +96,8 @@ export type ModelEvent =
 
 export type ProviderOutput = {
   emit(event: ModelEvent): void;
+  /** 可选背压同步点:连续发出大批事件(如流结束后批量关闭工具调用)时等待宿主队列回落。 */
+  flush?(): Promise<void>;
 };
 
 export type ProviderInvokeInput = {

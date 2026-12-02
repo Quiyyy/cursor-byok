@@ -56,6 +56,7 @@ impl Provider for ProviderRouter {
         let request_timeout = self.request_timeout;
         let stream_idle_timeout = self.stream_idle_timeout;
         Box::pin(try_stream! {
+            let mut invocation = invocation;
             let selected = invocation.request.model.model_id.clone();
             // 两条分支只负责装配 Recorder 与 Provider 流;
             // 事件消费(空闲超时看门狗、记录、错误规范化)对两者完全一致。
@@ -66,29 +67,28 @@ impl Provider for ProviderRouter {
                     let plan = plugins.plan_model(&selected).await?;
                     let recorder = start_recorder(&store, &invocation, &selected, &plan.model.display_name, ProviderType::Plugin, &plan.request_url, &plan.model.model_id).await?;
                     let guard = recorder.cancel_on_drop();
-                    let mut routed = invocation.clone();
-                    routed.request.model.display_name = Some(plan.model.display_name.clone());
+                    invocation.request.model.display_name = Some(plan.model.display_name.clone());
                     if let Some(tokens) = plan.model.max_output_tokens {
-                        routed.request.model.max_output_tokens.get_or_insert(tokens);
+                        invocation.request.model.max_output_tokens.get_or_insert(tokens);
                     }
                     let provider: Arc<dyn Provider> = Arc::new(NormalizedProvider::new(Arc::new(PluginModelProvider {
                         registry: plugins.clone(),
                         recorder: recorder.clone(),
                     })));
-                    (recorder, guard, provider.stream(routed, cancellation.clone()))
+                    (recorder, guard, provider.stream(invocation, cancellation.clone()))
                 } else {
-                    let mut routed = invocation.clone();
                     let model = store.model(&selected).await?.ok_or_else(|| Error::Provider(format!("unknown model: {selected}")))?;
                     let provider_type = model.provider_type();
                     if invocation.request.native_responses.is_some() && provider_type != ProviderType::OpenAiResponses {
                         Err(Error::Protocol("this model connection does not support native Responses tools".into()))?;
                     }
                     let request_url = model.request_url()?;
-                    routed.request.model.display_name = Some(model.display_name.clone());
-                    routed.request.model.context_window_tokens = routed.request.model.context_window_tokens.or(model.context_window_tokens);
-                    super::request_options::project_request_options(provider_type, &mut routed.request.model.extra_params)?;
-                    super::request_options::merge_extra_params(&mut routed.request.model.extra_params, &super::request_options::configured_options(&model, &invocation.conversation_id)?)?;
-                    routed.request.model.model_id = model.model_id.clone();
+                    invocation.request.model.display_name = Some(model.display_name.clone());
+                    invocation.request.model.context_window_tokens = invocation.request.model.context_window_tokens.or(model.context_window_tokens);
+                    super::request_options::project_request_options(provider_type, &mut invocation.request.model.extra_params)?;
+                    let configured = super::request_options::configured_options(&model, &invocation.conversation_id)?;
+                    super::request_options::merge_extra_params(&mut invocation.request.model.extra_params, &configured)?;
+                    invocation.request.model.model_id = model.model_id.clone();
                     let recorder = start_recorder(&store, &invocation, &model.model_hash, &model.display_name, provider_type, &request_url, &model.model_id).await?;
                     let guard = recorder.cancel_on_drop();
                     let config = ProviderConfig {
@@ -109,7 +109,7 @@ impl Provider for ProviderRouter {
                     };
                     let client = clients.provider_client(request_timeout).await?;
                     let provider = build_observed(&config, recorder.clone(), client)?;
-                    (recorder, guard, provider.stream(routed, cancellation.clone()))
+                    (recorder, guard, provider.stream(invocation, cancellation.clone()))
                 };
 
             let stream_started = std::time::Instant::now();

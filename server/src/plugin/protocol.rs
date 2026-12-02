@@ -3,11 +3,11 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum HostMessage<'a> {
+pub enum HostMessage<'a, P: Serialize + ?Sized = serde_json::Value> {
     Request {
         id: &'a str,
         method: &'a str,
-        params: &'a serde_json::Value,
+        params: &'a P,
     },
     Cancel {
         id: &'a str,
@@ -20,6 +20,20 @@ pub enum HostMessage<'a> {
         id: &'a str,
         error: &'a str,
     },
+}
+
+impl<'a> HostMessage<'a, serde_json::Value> {
+    pub fn cancel(id: &'a str) -> Self {
+        Self::Cancel { id }
+    }
+
+    pub fn host_result(id: &'a str, result: &'a serde_json::Value) -> Self {
+        Self::HostResult { id, result }
+    }
+
+    pub fn host_error(id: &'a str, error: &'a str) -> Self {
+        Self::HostError { id, error }
+    }
 }
 
 #[derive(Debug, Deserialize)]
