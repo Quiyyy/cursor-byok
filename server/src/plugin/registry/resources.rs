@@ -92,6 +92,8 @@ impl PluginRegistry {
             .find_record(plugin_id, resource_type, resource_id)
             .await?;
         let mut rejected = None;
+        let worker = self.worker(&entry, &executable).await;
+        let _lease = worker.keep_alive();
         loop {
             let retrying = rejected.is_some();
             self.prepare_resource(&entry, &executable, resource_type, record, rejected.take())
@@ -103,7 +105,7 @@ impl PluginRegistry {
             record = self
                 .find_record(plugin_id, resource_type, resource_id)
                 .await?;
-            let value = self.worker(&entry, &executable).await.invoke(
+            let value = worker.invoke(
                 "resource.refresh",
                 serde_json::json!({"resourceType": resource_type, "resource": record.snapshot(resource_type)}),
                 CancellationToken::new(),
@@ -331,6 +333,8 @@ impl PluginRegistry {
         let kind = kind.to_owned();
         tokio::spawn(async move {
             let plugin = &entry.manifest.id;
+            let worker = registry.worker(&entry, &executable).await;
+            let _lease = worker.keep_alive();
             let key = format!("{plugin}/{kind}/{}", record.id);
             let lock = registry.preparation_lock(plugin, &kind, &record.id).await;
             let _guard = lock.lock().await;
@@ -361,9 +365,7 @@ impl PluginRegistry {
                     .remove(&key);
             }
             let current = registry.find_record(plugin, &kind, &record.id).await?;
-            let value = registry
-                .worker(&entry, &executable)
-                .await
+            let value = worker
                 .invoke(
                     "resource.prepare",
                     serde_json::json!({"resourceType": kind, "resource": current.snapshot(&kind),

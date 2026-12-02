@@ -26,7 +26,7 @@ use super::{
     runtime::PluginRuntime,
     state::{now_ms, PluginStateStore, ResourceDraft, ResourcePatch, ResourceRecord, StoredModel},
     wire,
-    worker::{PluginWorker, WorkerStreamItem},
+    worker::{PluginWorker, WorkerLease, WorkerStreamItem},
 };
 use crate::{
     model::ModelInvocation,
@@ -57,6 +57,7 @@ struct RegistryInner {
 }
 
 struct OAuthSession {
+    _worker_lease: WorkerLease,
     target_resource_id: Option<String>,
     plugin_id: String,
     resource_type: String,
