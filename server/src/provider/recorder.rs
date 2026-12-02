@@ -174,6 +174,19 @@ impl CallRecorder {
         Ok(())
     }
 
+    pub async fn request_raw(
+        &self,
+        headers: serde_json::Value,
+        raw_body: Option<&str>,
+    ) -> Result<()> {
+        let attempt = self.inner.attempt.lock().await;
+        self.inner
+            .store
+            .record_llm_request_raw(&attempt.call_id, &headers, raw_body, self.inner.detailed)
+            .await?;
+        Ok(())
+    }
+
     pub async fn response_headers(&self, status: u16) -> Result<()> {
         let attempt = self.inner.attempt.lock().await;
         self.inner
