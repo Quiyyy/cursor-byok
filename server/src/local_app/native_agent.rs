@@ -13,6 +13,7 @@ const INSTALLER: &str = include_str!("../../native-agent/install.bundle.mjs");
 const BRIDGE: &str = include_str!("../../native-agent/route.cjs");
 const SEARCH: &str = include_str!("../../native-agent/search.cjs");
 const NOTICES: &str = include_str!("../../native-agent/THIRD_PARTY_LICENSES.txt");
+const WINDOWS_NODE_HELPER: &str = "resources/helpers/node.exe";
 const FILES: [&str; 4] = [
     "extensions/cursor-agent-host/dist/main.js",
     "extensions/cursor-local-agent-runtime/dist/main.js",
@@ -439,7 +440,7 @@ impl NativeAgent {
             )?;
         }
         let executable = if cfg!(windows) {
-            app.join("resources/helpers/node.exe")
+            app.join(WINDOWS_NODE_HELPER)
         } else {
             cursor_executable(app)
         };
@@ -586,6 +587,9 @@ fn verified_app_dir_from_install_location(raw: &str) -> Option<PathBuf> {
         return None;
     }
     let app = root.join("resources").join("app");
+    if !app.join(WINDOWS_NODE_HELPER).is_file() {
+        return None;
+    }
     let metadata = std::fs::read(app.join("product.json")).ok()?;
     let product: ProductIdentity = serde_json::from_slice(&metadata).ok()?;
     (product.name == "Cursor").then_some(app)
@@ -992,8 +996,14 @@ mod lifecycle_tests {
         assert_eq!(resolved, PathBuf::from("default/resources/app"));
     }
 
+    fn write_windows_node_helper(app: &Path) {
+        let helpers = app.join("resources/helpers");
+        std::fs::create_dir_all(&helpers).unwrap();
+        std::fs::write(helpers.join("node.exe"), []).unwrap();
+    }
+
     #[test]
-    fn install_location_requires_cursor_executable_and_product_identity() {
+    fn install_location_requires_cursor_executable_node_helper_and_product_identity() {
         let dir = tempfile::tempdir().unwrap();
         let install_root = dir.path().join("custom-cursor");
         let app_dir = install_root.join("resources").join("app");
@@ -1010,6 +1020,7 @@ mod lifecycle_tests {
             std::path::MAIN_SEPARATOR
         );
         std::fs::write(install_root.join("Cursor.exe"), []).unwrap();
+        write_windows_node_helper(&app_dir);
         for invalid in ["{", "{}", r#"{"nameShort":"Another editor"}"#] {
             std::fs::write(&metadata, invalid).unwrap();
             assert!(
@@ -1089,7 +1100,7 @@ mod lifecycle_tests {
         let dir = tempfile::tempdir().unwrap();
         let custom_root = dir.path().join("Program").join("cursor");
         let custom_app = custom_root.join("resources").join("app");
-        std::fs::create_dir_all(&custom_app).unwrap();
+        write_windows_node_helper(&custom_app);
         std::fs::write(
             custom_app.join("product.json"),
             json!({
@@ -1205,10 +1216,11 @@ mod lifecycle_tests {
                 &format!(r#""{}""#, custom_root.display()),
             )
             .unwrap();
-        // A partial installation under the official ID must not eclipse the fallback entry.
+        // The official ID has the main executable and metadata but is missing the Node helper.
         let partial = dir.path().join("partial-cursor");
         let partial_app = partial.join("resources/app");
         std::fs::create_dir_all(&partial_app).unwrap();
+        std::fs::write(partial.join("Cursor.exe"), pe).unwrap();
         std::fs::copy(
             custom_app.join("product.json"),
             partial_app.join("product.json"),
@@ -1221,10 +1233,18 @@ mod lifecycle_tests {
             find_cursor_app_in_uninstall_key(&uninstall, &CURSOR_USER_APP_IDS),
             Some(custom_app.clone())
         );
+        let explicit = resolve_installed_app_path(
+            Some(partial_app.clone().into_os_string()),
+            || panic!("explicit directory must bypass registry detection"),
+            || panic!("explicit directory must bypass defaults"),
+        )
+        .unwrap();
+        assert_eq!(explicit, partial_app);
 
         // A publisher match and an executable alone must not eclipse the valid default path.
         cursor_key.set_value("InstallLocation", &"").unwrap();
         std::fs::write(vscode_root.join("Cursor.exe"), pe).unwrap();
+        write_windows_node_helper(&vscode_root.join("resources/app"));
         std::fs::write(
             vscode_root.join("resources/app/product.json"),
             r#"{"nameShort":"Another editor"}"#,

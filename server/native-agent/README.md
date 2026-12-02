@@ -68,7 +68,7 @@ cargo fmt --all --check
 
 CI 可移植测试不需要安装 Cursor。真实客户端验证使用独立安装副本、独立 BYOK 数据目录和独立 Cursor 用户目录。设置非空的 `CURSOR_APP_DIR` 可让 BYOK 始终使用指定的 `resources/app` 目录。
 
-未指定时，Windows 在启动时先查当前用户、再查本机的卸载注册表。候选安装根目录须包含 `Cursor.exe`，且 `resources/app/product.json` 中的产品标识须匹配 Cursor。遇到无效候选会继续查找。没有匹配项时使用 `%LOCALAPPDATA%\Programs\cursor\resources\app`。macOS 和 Linux 继续使用各自的默认安装位置。
+未指定时，Windows 在启动时先查当前用户、再查本机的卸载注册表。候选安装须包含主程序 `Cursor.exe` 和接管所需的 `resources/app/resources/helpers/node.exe`，且 `resources/app/product.json` 中的产品标识须匹配 Cursor。遇到无效候选会继续查找。没有匹配项时使用 `%LOCALAPPDATA%\Programs\cursor\resources\app`。macOS 和 Linux 继续使用各自的默认安装位置。
 
 ## 安装与恢复
 
