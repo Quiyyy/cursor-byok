@@ -47,7 +47,7 @@ macOS Cursor 3.27.14 的本机验证覆盖原生 UI、已安装 Rust 网关与�
 
 ## 模型参数与提示词
 
-模型菜单以本机 `buildBottlerocketPickerModels` 生成的消息为基础，使用原生 protobuf 类型补齐明确的服务商思考档位、默认值和窗口容量。`catalog.mjs` 只补充目录数据与当前 Workbench 需要的 variant 路由字段，不改变真实模型 ID 或提示词家族。默认容量优先采用服务商声明，缺失时使用 BYOK 的 200k 工作预算。
+模型菜单使用本机 Cursor 的 `buildGatewayPickerModels` 生成消息，旧版沿用 `buildBottlerocketPickerModels`。BYOK 使用原生 protobuf 类型补齐明确的服务商思考档位、默认值和窗口容量。`catalog.mjs` 只补充目录数据与当前 Workbench 需要的 variant 路由字段，不改变真实模型 ID 或提示词家族。默认容量优先采用服务商声明，缺失时使用 BYOK 的 200k 工作预算。
 
 每个 Run 通过原生 `fetchLocalProviderModels` 刷新元数据缓存。对原生传输层尚不认识的新型号，用户选择的思考档位通过内部请求头传给网关；网关仅在上游声明支持且原生请求未包含该参数时补齐，并移除内部请求头。工具、提示词、计数和执行循环仍归 Cursor 所有。
 

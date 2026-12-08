@@ -76,7 +76,8 @@ function collectFactoryExports(call, factories) {
 
 function exposeNativeClient(patch) {
   const {source} = patch;
-  const factories = new Map(['LocalAgentClient', 'buildBottlerocketPickerModels', 'fetchLocalProviderModels'].map(name => [name, null]));
+  const pickerNames = ['buildGatewayPickerModels', 'buildBottlerocketPickerModels'];
+  const factories = new Map(['LocalAgentClient', ...pickerNames, 'fetchLocalProviderModels'].map(name => [name, null]));
   const modelTypes = [];
   patch.visit({
     CallExpression(p) {
@@ -88,15 +89,19 @@ function exposeNativeClient(patch) {
       if (binding?.init?.callee?.name === '__webpack_require__' && binding.init.arguments[0]?.type === 'NumericLiteral') modelTypes.push(`__webpack_require__(${binding.init.arguments[0].value}).${type.property.name}`);
     }
   });
-  for (const [name, id] of factories) {
-    if (id === null) throw Error(`Missing Cursor runtime export: ${name}`);
-  }
+  const ref = (...names) => {
+    const name = names.find(candidate => factories.get(candidate) != null);
+    if (!name) throw Error(`Missing Cursor runtime export: ${names.join(' or ')}`);
+    return `__webpack_require__(${factories.get(name)}).${name}`;
+  };
+  const client = ref('LocalAgentClient');
+  const picker = ref(...pickerNames);
+  const refresh = ref('fetchLocalProviderModels');
   if (modelTypes.length !== 1) throw new Error('Expected one native ModelDetails constructor');
   const marker = 'const __webpack_export_target__=exports;';
   if (source.split(marker).length !== 2) throw new Error('Expected one extension export boundary');
   const start = source.indexOf(marker);
-  const ref = name => `__webpack_require__(${factories.get(name)}).${name}`;
-  patch.replace(start, start, `__webpack_exports__.__byokLocalAgentClient=()=>${ref('LocalAgentClient')};__webpack_exports__.__byokRefreshModels=endpoint=>${ref('fetchLocalProviderModels')}(endpoint);__webpack_exports__.__byokModelCatalog=models=>${ref('buildBottlerocketPickerModels')}(models);__webpack_exports__.__byokCreateModelDetails=id=>new (${modelTypes[0]})({modelId:id});`);
+  patch.replace(start, start, `__webpack_exports__.__byokLocalAgentClient=()=>${client};__webpack_exports__.__byokRefreshModels=endpoint=>${refresh}(endpoint);__webpack_exports__.__byokModelCatalog=models=>${picker}(models);__webpack_exports__.__byokCreateModelDetails=id=>new (${modelTypes[0]})({modelId:id});`);
 }
 
 export function patchLocalRuntime(source, bridgePath, searchPath) {
