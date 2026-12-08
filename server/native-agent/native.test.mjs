@@ -430,11 +430,22 @@ test('missing and ambiguous native factory exports fail preflight', () => {
   for (const exports of [missing, duplicate]) {
     assert.throws(() => patchLocalRuntime(runtime.replace(groupedFactories, exports), 'bridge', 'search'), /fetchLocalProviderModels/);
   }
+  const noPicker = runtime.replace('buildBottlerocketPickerModels', 'unrelatedPicker');
+  assert.throws(() => patchLocalRuntime(noPicker, 'bridge', 'search'), /Missing Cursor runtime export: buildGatewayPickerModels or buildBottlerocketPickerModels/);
+});
+test('the gateway picker takes precedence when both picker exports exist', () => {
+  const both = splitFactories + ',46(e,t,r){r.d(t,{buildGatewayPickerModels:()=>models=>models});}';
+  const {core} = patchLocalRuntime(runtime.replace(groupedFactories, both), 'bridge', 'search');
+  const native = {};
+  vm.runInNewContext(core, {exports:native});
+  const models = [{id:'gateway-model'}];
+  assert.equal(native.__byokModelCatalog(models), models);
 });
 for (const [name, installer, preflight, verifyInstalled] of [['source', install, check, verify], ['bundle', installBundled, checkBundled, verifyBundled]]) {
   for (const [scenario, hostSource, chunkSource, runtimeSource, workbenchSource, defaultModel, webSearch] of [
     ['chunked', host, controlChunk, runtime, workbench, true, true],
     ['separate native factory modules', host, controlChunk, runtime.replace(groupedFactories, splitFactories), workbench, true, true],
+    ['gateway picker export', host, controlChunk, runtime.replace('buildBottlerocketPickerModels', 'buildGatewayPickerModels'), workbench, true, true],
     ['inline', inlineHost, null, runtime, workbench, true, true],
     ['missing default model hook', host, controlChunk, runtime, missingDefault, false, true],
     ['missing Host search export', host, missingHostSearch, runtime, workbench, true, false],
