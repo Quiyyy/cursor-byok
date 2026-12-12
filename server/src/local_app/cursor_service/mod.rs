@@ -23,6 +23,16 @@ const ENTRY: &str = "service.mjs";
 const BUILTIN: &str = include_str!("../../../cursor-service/service.mjs");
 const SELECTED: &str = "selected.json";
 
+fn is_gateway(snapshot: &Value) -> bool {
+    snapshot["plan"]["hostResources"] == json!([])
+}
+
+fn read_snapshot(path: &std::path::Path) -> Result<Option<Value>> {
+    Ok(read(path)?
+        .map(|raw| serde_json::from_str(&raw))
+        .transpose()?)
+}
+
 // The preview could save a selection that explicitly declined installation.
 // Clear the persisted switch before archiving it, leaving the draft untouched.
 pub(crate) async fn retire_gateway_selection(store: &crate::store::Store) -> Result<()> {
@@ -35,13 +45,11 @@ async fn retire_gateway_snapshot(
     root: &std::path::Path,
 ) -> Result<()> {
     let path = root.join(SELECTED);
-    if let Some(raw) = read(&path)? {
-        if serde_json::from_str::<Value>(&raw)?["plan"]["hostResources"] == json!([]) {
-            store.set_cursor_takeover_enabled(false).await?;
-            fs::rename(
-                path,
-                root.join(format!("retired-gateway-{}.json", uuid::Uuid::new_v4())),
-            )?;
+    if read_snapshot(&path)?.as_ref().is_some_and(is_gateway) {
+        store.set_cursor_takeover_enabled(false).await?;
+        let archive = root.join(format!("retired-gateway-{}.json", uuid::Uuid::new_v4()));
+        if let Err(error) = fs::rename(&path, archive) {
+            tracing::warn!(%error, "Could not archive gateway-only selection; Cursor takeover remains disabled");
         }
     }
     Ok(())
@@ -57,12 +65,16 @@ pub(super) struct Selection {
 
 impl Selection {
     pub(super) fn load(root: &std::path::Path) -> Result<Option<Self>> {
-        let Some(raw) = read(&root.join(SELECTED))? else {
-            return Ok(None);
-        };
-        let mut selected: Self = serde_json::from_str(&raw)?;
+        read_snapshot(&root.join(SELECTED))?
+            .filter(|v| !is_gateway(v))
+            .map(Self::parse)
+            .transpose()
+    }
+
+    fn parse(raw: Value) -> Result<Self> {
+        let mut selected: Self = serde_json::from_value(raw)?;
         selected.sources.remove("byok-package.json");
-        Ok(Some(selected))
+        Ok(selected)
     }
 
     fn is_default(&self) -> bool {
@@ -133,7 +145,21 @@ impl ServiceHost {
         self.root.join(SELECTED)
     }
     fn selected(&self) -> Result<Selection> {
-        Ok(Selection::load(&self.root)?.unwrap_or_else(builtin))
+        match self.native_snapshot()? {
+            Some(saved) => Selection::parse(saved),
+            None => Ok(builtin()),
+        }
+    }
+    // A pending archive must never authorize installation or be overwritten.
+    fn native_snapshot(&self) -> Result<Option<Value>> {
+        let saved = read_snapshot(&self.selection_file())?;
+        if saved.as_ref().is_some_and(is_gateway) {
+            return Err(Error::Busy(
+                "Release selected.json and restart BYOK to archive the old gateway selection"
+                    .into(),
+            ));
+        }
+        Ok(saved)
     }
     pub fn running(&self) -> bool {
         self.active
@@ -159,7 +185,7 @@ impl ServiceHost {
     fn restore_default(&self, native: &NativeAgent) -> Result<()> {
         // If this profile has only a saved selection, expose its source before
         // deselecting it. Keeping an existing workspace takes precedence.
-        if self.selection_file().is_file() && !self.workspace().is_dir() {
+        if self.native_snapshot()?.is_some() && !self.workspace().is_dir() {
             self.materialize_draft(native, true)?;
         }
         match fs::remove_file(self.selection_file()) {
@@ -172,6 +198,7 @@ impl ServiceHost {
         if choice.is_default() {
             return self.restore_default(native);
         }
+        self.native_snapshot()?;
         atomic_file(&self.selection_file(), &serde_json::to_vec(choice)?)
     }
     async fn preflight_package(

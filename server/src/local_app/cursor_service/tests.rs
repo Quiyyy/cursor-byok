@@ -14,6 +14,28 @@ async fn retiring_a_gateway_selection_cannot_enable_native_installation() {
     let saved = json!({"plan":{"version":2,"binding":"native","hostResources":[]},"sources":{"service.mjs":"previous"},"native_aliases":null}).to_string();
     atomic_file(&host.selection_file(), saved.as_bytes()).unwrap();
     atomic_file(&host.workspace().join(ENTRY), b"current draft").unwrap();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Permit reads but deny renames, as when another process holds the file.
+        let lock = fs::File::options()
+            .read(true)
+            .share_mode(1)
+            .open(host.selection_file())
+            .unwrap();
+        retire_gateway_snapshot(&store, &host.root).await.unwrap();
+        assert!(!store.cursor_takeover_enabled().await.unwrap());
+        assert!(Selection::load(&host.root).unwrap().is_none());
+        drop(lock);
+        // Releasing the lock alone must not let a reset or save discard the snapshot.
+        let native = NativeAgent::in_directory(temp.path().join("app"), temp.path().to_owned());
+        assert!(host.selected().is_err());
+        assert!(host.restore_default(&native).is_err());
+        let mut choice = builtin();
+        choice.sources.insert(ENTRY.into(), "// new".into());
+        assert!(host.save_verified(&native, &choice).is_err());
+        assert_eq!(fs::read_to_string(host.selection_file()).unwrap(), saved);
+    }
     retire_gateway_snapshot(&store, &host.root).await.unwrap();
     assert!(!store.cursor_takeover_enabled().await.unwrap());
     assert!(!host.selection_file().exists());
