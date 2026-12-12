@@ -6,6 +6,8 @@
 
 Cursor 负责 Agent 执行、工具、会话与权限；BYOK 负责模型连接、协议传输和管理能力。
 
+Cursor 接管包负责客户端识别、协商、模型接口、原生驱动和兼容性判定。用户或其 Agent 在工作副本中维护适配并请求应用。宿主管理资源生命周期、凭据、模型绑定、传输、适配切换与失败恢复。
+
 ```text
 apps/desktop/  # 用户交互与桌面能力
 server/        # 模型服务与外部系统接入
@@ -26,6 +28,8 @@ server/        # 模型服务与外部系统接入
 | 桌面宿主 | [宿主](apps/desktop/src-tauri/AGENTS.md)，同时读桌面规范 |
 | 服务端 | [Server](server/AGENTS.md) |
 | Cursor 原生接入 | [原生接入](server/native-agent/AGENTS.md)，同时读 Server 规范 |
+| 接管服务、模型 RPC、原生布局和更新接口 | [适配接口参考](server/native-agent/adapter/AGENTS.md) |
+| 用户工作副本与修复指令 | [工作副本指南](server/cursor-service/AGENTS.md)、[维护说明](MAINTAINING.md#本地适配与项目默认源码) |
 | 发布与更新资产 | [发布技能](.agents/skills/release/SKILL.md) |
 
 ## 通用约束

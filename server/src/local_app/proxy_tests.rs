@@ -196,6 +196,10 @@ impl Fixture {
             .await
             .unwrap();
         });
+        let native = super::super::NativeAgent::in_directory(
+            directory.path().join("app"),
+            directory.path().join("data"),
+        );
         let mut runtime = ProxyRuntime::default();
         let (url, _) = runtime
             .start(
@@ -204,9 +208,18 @@ impl Fixture {
                 0,
                 Arc::new(RwLock::new(TabMode::Direct)),
                 forwarder,
+                native.clone(),
             )
             .await
             .unwrap();
+        // A running relay must see a newly activated route without restarting the listener.
+        let root = native.service_directory();
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("selected.json"),serde_json::json!({
+            "sources":{}, "plan":{"version":2,"binding":"native","hostResources":["managedInstallation"]},
+            "native_aliases":{"/aiserver.v2.ModelCatalogService/GetPreferredModel":"GetDefaultModel"}
+        }).to_string()).unwrap();
+        native.reload_adapter().unwrap();
         let frontend = || {
             reqwest::Client::builder()
                 .use_native_tls()
@@ -359,6 +372,13 @@ async fn https_passthrough_uses_configured_upstream_and_preserves_wire_data() {
         .unwrap();
     assert_eq!(local.text().await.unwrap(), "local-model-catalog");
     assert_eq!(f.backend_hits.load(Ordering::SeqCst), 1);
+    let aliased = f
+        .request("/aiserver.v2.ModelCatalogService/GetPreferredModel")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(aliased.text().await.unwrap(), "local-model-catalog");
+    assert_eq!(f.backend_hits.load(Ordering::SeqCst), 2);
     assert!(f.url.starts_with("http://127.0.0.1:"));
 }
 

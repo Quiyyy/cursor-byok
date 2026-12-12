@@ -1,90 +1,102 @@
-// Decorate native menu messages with provider metadata; model-family prompts stay native.
-export function catalogEntry(entry, model) {
-  const value = entry.toJson();
-  Object.assign(value, {
-    name: model.cursorId, serverModelName: model.cursorId, defaultOn: true,
-    vendorName: model.source, contextTokenLimit: model.contextLength,
-    contextTokenLimitForMaxMode: model.contextLength, supportsMaxMode: false,
-    legacySlugs: [model.cursorId],
-  });
-  value.variants ??= [];
-  value.parameterDefinitions ??= [];
-  if (!value.variants.length) value.variants.push({parameterValues:[],displayName:value.clientDisplayName,isDefaultNonMaxConfig:true,isDefaultMaxConfig:true});
-  const scopedSpeed = Array.isArray(model.serviceTiers);
-  if (scopedSpeed) {
-    const isSpeed = p => p.id === 'fast' || p.id === 'speed' || p.id === 'service_tier';
-    value.parameterDefinitions = value.parameterDefinitions.filter(p => !isSpeed(p));
-    const bases = new Map();
-    for (const variant of value.variants) {
-      const parameters = variant.parameterValues ?? [];
-      const parameterValues = parameters.filter(p => !isSpeed(p));
-      const key = JSON.stringify([parameterValues, !!variant.isMaxMode]);
-      const previous = bases.get(key);
-      const speed = parameters.find(isSpeed)?.value;
-      const standard = !speed || ['false','standard','default'].includes(speed);
-      const base = !previous || standard ? {...variant, parameterValues} : previous;
-      base.isDefaultNonMaxConfig = !!(previous?.isDefaultNonMaxConfig || variant.isDefaultNonMaxConfig);
-      base.isDefaultMaxConfig = !!(previous?.isDefaultMaxConfig || variant.isDefaultMaxConfig);
-      bases.set(key, base);
-    }
-    value.variants = [...bases.values()];
+import {BinaryReader, BinaryWriter, WireType, builtin} from './vendor.bundle.mjs';
+
+export function catalogEntry(entry, model, adapter = builtin) {
+  return entry.constructor.fromJson(adapter.decorateModel(entry.toJson(), model));
+}
+
+// Validate only the outer wire message; payloads of length-delimited fields
+// remain opaque, as the target Cursor build owns their schema.
+export function validateWireMessage(bytes) {
+  const reader = new BinaryReader(bytes);
+  function varint() {
+    const start = reader.pos;
+    const value = reader.uint64();
+    if (reader.pos - start === 10 && bytes[reader.pos - 1] > 1) throw Error('protobuf varint overflows 64 bits');
+    return value;
   }
-  const efforts = [...new Set(model.reasoningEfforts ?? [])];
-  if (efforts.length) {
-    const previousDefault = value.variants.find(v=>v.isDefaultNonMaxConfig)?.parameterValues?.find(p=>p.id==='reasoning')?.value;
-    const preferred = [model.defaultReasoningEffort, previousDefault, efforts[0]].find(v=>efforts.includes(v));
-    const label = s => s === 'xhigh' ? 'Extra High' : s.charAt(0).toUpperCase()+s.slice(1);
-    value.parameterDefinitions = value.parameterDefinitions.filter(p=>p.id!=='reasoning');
-    value.parameterDefinitions.push({id:'reasoning',name:'Reasoning',isCycleableByHotkey:true,parameterType:{enumParameter:{values:efforts.map(e=>({value:e,displayName:label(e)}))}}});
-    const bases = new Map();
-    for (const variant of value.variants) {
-      const parameters = (variant.parameterValues ?? []).filter(p=>p.id!=='reasoning');
-      const key = JSON.stringify([parameters,!!variant.isMaxMode]);
-      const base = bases.get(key);
-      if (base) {
-        base.isDefaultNonMaxConfig ||= variant.isDefaultNonMaxConfig;
-        base.isDefaultMaxConfig ||= variant.isDefaultMaxConfig;
-      } else bases.set(key,{...variant,parameterValues:parameters});
-    }
-    value.variants = [...bases.values()].flatMap(base=>efforts.map(e=>({
-      ...base, parameterValues:[...base.parameterValues,{id:'reasoning',value:e}],
-      displayName:`${value.clientDisplayName} ${label(e)}`,
-      displayNameOutsidePicker:`${value.clientDisplayName} ${label(e)}`,
-      isDefaultNonMaxConfig:!!base.isDefaultNonMaxConfig && e===preferred,
-      isDefaultMaxConfig:!!base.isDefaultMaxConfig && e===preferred,
-    })));
-    value.supportsThinking = true;
+  function uint32() {
+    const value = varint();
+    if (value.hi !== 0) throw Error('protobuf tag or length overflows 32 bits');
+    return value.lo >>> 0;
   }
-  if (scopedSpeed) {
-    // Workbench treats "speed" and "fast" as binary controls when resolving a click.
-    // Use the provider's service_tier enum so all advertised values survive reselection.
-    const values = [{value:'default', displayName:'Standard'}];
-    if (model.serviceTiers.includes('priority')) values.push({value:'priority',displayName:'Fast'});
-    if (model.serviceTiers.includes('ultrafast')) values.push({value:'ultrafast',displayName:'Ultrafast'});
-    if (values.length > 1) {
-      value.parameterDefinitions.push({id:'service_tier',name:'Speed',parameterType:{enumParameter:{values}}});
-      value.variants = value.variants.flatMap(base => values.map(speed => {
-        const standard = speed.value === 'default';
-        const suffix = standard ? '' : ' ' + speed.displayName;
-        return {...base, parameterValues:[...(base.parameterValues ?? []),{id:'service_tier',value:speed.value}],
-          displayName:(base.displayName ?? value.clientDisplayName) + suffix,
-          displayNameOutsidePicker:(base.displayNameOutsidePicker ?? base.displayName ?? value.clientDisplayName) + suffix,
-          isDefaultNonMaxConfig:!!base.isDefaultNonMaxConfig && standard,
-          isDefaultMaxConfig:!!base.isDefaultMaxConfig && standard};
-      }));
-    }
-  } else if (model.supportsFast && !value.parameterDefinitions.some(p=>p.id==='fast'||p.id==='speed')) {
-    value.parameterDefinitions.push({id:'fast',name:'Fast',parameterType:{booleanParameter:{values:[{value:'false',displayName:'Off'},{value:'true',displayName:'On'}]}}});
-    value.variants = value.variants.flatMap(base=>[false,true].map(fast=>({
-      ...base, parameterValues:[...base.parameterValues,{id:'fast',value:String(fast)}],
-      displayName:`${base.displayName}${fast?' Fast':''}`,
-      displayNameOutsidePicker:`${base.displayNameOutsidePicker??base.displayName}${fast?' Fast':''}`,
-      isDefaultNonMaxConfig:!!base.isDefaultNonMaxConfig&&!fast,
-      isDefaultMaxConfig:!!base.isDefaultMaxConfig&&!fast,
-    })));
+  const groups = [];
+  while (reader.pos < reader.len) {
+    const key = uint32(), tag = key >>> 3, type = key & 7;
+    if (!tag) throw Error('invalid protobuf field zero');
+    if (type === WireType.StartGroup) groups.push(tag);
+    else if (type === WireType.EndGroup) {
+      if (groups.pop() !== tag) throw Error('unmatched protobuf end group');
+    } else if (type === WireType.Varint) {
+      varint();
+    } else if (type === WireType.LengthDelimited) {
+      const size = uint32();
+      if (size > reader.len - reader.pos) throw Error('truncated protobuf field');
+      reader.pos += size;
+    } else reader.skip(type);
   }
-  // The current Workbench derives its modelName from this field when a variant is selected.
-  // Without it a BYOK selection can be labelled "default", hiding context token counts.
-  for (const variant of value.variants) variant.legacySlug = model.cursorId;
-  return entry.constructor.fromJson(value);
+  if (groups.length) throw Error('unterminated protobuf group');
+}
+
+function catalogReply(method, rows, messageField, nameField, adapter, pickerExport) {
+  const writer = new BinaryWriter();
+  if (nameField !== undefined) {
+    for (const row of rows) writer.tag(nameField, WireType.LengthDelimited).string(row.cursorId);
+  }
+  for (const row of rows) writer.tag(messageField, WireType.LengthDelimited).bytes(row.message);
+  const original = writer.finish();
+  if (!adapter.encodeCatalogReply) return Buffer.from(original).toString('base64');
+  try {
+    const entries = rows.map(({cursorId, message}) => ({cursorId, message:Array.from(message)}));
+    const reply = adapter.encodeCatalogReply({method, pickerExport, entries, original:Array.from(original)});
+    if (!Array.isArray(reply) || !reply.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) {
+      throw Error('expected an array of protobuf bytes');
+    }
+    if (rows.length && !reply.length) throw Error('empty reply for configured models');
+    const bytes = Buffer.from(reply);
+    validateWireMessage(bytes);
+    return bytes.toString('base64');
+  } catch (error) {
+    throw Error(`encodeCatalogReply for ${method}: ${error.message}`);
+  }
+}
+
+export function buildCatalog(native, models, adapter = builtin) {
+  const fields = adapter.catalogFields;
+  for (const key of ['availableNames', 'availableModels', 'usableModels']) {
+    const n = fields?.[key];
+    if (!Number.isInteger(n) || n < 1 || n > 0x1fffffff || (n >= 19000 && n <= 19999)) {
+      throw Error(`Invalid protobuf field number: catalogFields.${key}`);
+    }
+  }
+  if (fields.availableNames === fields.availableModels) throw Error('AvailableModels fields must have distinct numbers');
+  const available = [], usable = [];
+  for (const {cursorId, source, ...model} of models) {
+    const context = {pickerExport:native.__byokPickerExport};
+    const args = adapter.pickerArguments(model, context);
+    if (!Array.isArray(args)) throw Error('pickerArguments must return an argument array');
+    let entry = native.__byokModelCatalog(...args);
+    const entryPath = adapter.pickerResultPath ? adapter.pickerResultPath(model,context) : adapter.pickerEntryPath;
+    if (!Array.isArray(entryPath)) throw Error('Picker result path must be an array of property names or indices');
+    for (const key of entryPath) {
+      if (!(typeof key === 'string' || Number.isSafeInteger(key)) || !entry || !Object.hasOwn(entry, key)) {
+        throw Error(`Native model result does not match pickerEntryPath for ${model.id}`);
+      }
+      entry = entry[key];
+    }
+    if (!entry) throw Error(`Native Cursor cannot describe ${model.id}`);
+    const enriched = catalogEntry(entry, {...model, cursorId, source}, adapter);
+    const details = native.__byokCreateModelDetails(cursorId);
+    const selectable = details.constructor.fromJson(adapter.modelDetails({...model, cursorId, source}));
+    available.push({cursorId, message:enriched.toBinary()});
+    usable.push({cursorId, message:selectable.toBinary()});
+  }
+  return {
+    fields,
+    available:available.map(row => Buffer.from(row.message).toString('base64')),
+    usable:usable.map(row => Buffer.from(row.message).toString('base64')),
+    replies:{
+      available:catalogReply('AvailableModels', available, fields.availableModels, fields.availableNames, adapter, native.__byokPickerExport),
+      usable:catalogReply('GetUsableModels', usable, fields.usableModels, undefined, adapter, native.__byokPickerExport),
+    },
+  };
 }

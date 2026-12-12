@@ -1,17 +1,8 @@
 //! Owns the close → official install → patch → launch sequence and interrupted recovery.
+use super::super::NativeAgent;
 use super::*;
 impl CursorHarness {
     pub async fn install_cursor_update(&self, expected_id: &str) -> Result<Status> {
-        if self.inner.update.pending() {
-            return Err(Error::Busy(
-                "Recover the interrupted Cursor update first".into(),
-            ));
-        }
-        if !self.inner.store.cursor_update_settings().await?.enabled {
-            return Err(Error::Config(
-                "Enable Cursor update management before installing a managed update".into(),
-            ));
-        }
         let gate = self
             .inner
             .update
@@ -27,6 +18,16 @@ impl CursorHarness {
             .map_err(|_| Error::Busy("Cursor takeover is changing".into()))?;
         self.inner.update.ensure_accepting()?;
         ensure_management_settings()?;
+        if self.inner.update.pending() {
+            return Err(Error::Busy(
+                "Recover the interrupted Cursor update first".into(),
+            ));
+        }
+        if !self.inner.store.cursor_update_settings().await?.enabled {
+            return Err(Error::Config(
+                "Enable Cursor update management before installing a managed update".into(),
+            ));
+        }
         if self.inner.store.cursor_takeover_enabled().await?
             && !matches!(self.inner.ca.state()?, crate::local_app::CaState::Ready)
         {
@@ -42,8 +43,9 @@ impl CursorHarness {
             .prepared
             .clone()
             .ok_or_else(|| Error::Config("Check the Cursor update before installing".into()))?;
+        let native = self.inner.native.staged()?;
         if prepared.candidate().id != expected_id
-            || prepared.patch_revision != NativeAgent::patch_revision()
+            || prepared.patch_revision != native.patch_revision()
         {
             return Err(Error::Config(
                 "The checked Cursor update changed; check again".into(),
@@ -54,12 +56,12 @@ impl CursorHarness {
         let harness = self.clone();
         tokio::spawn(async move {
             let (_gate, _operation) = (gate, operation);
-            let result = harness.perform_cursor_update(prepared).await;
+            let result = harness.perform_cursor_update(&native, prepared).await;
             harness.inner.update.finish(result);
         });
         self.cursor_update_status().await
     }
-    pub(super) async fn perform_cursor_update(&self, prepared: Prepared) -> Result<()> {
+    async fn perform_cursor_update(&self, native: &NativeAgent, prepared: Prepared) -> Result<()> {
         prepared.validate()?;
         let runtime = &self.inner.update;
         let current = package::Product::read(self.inner.native.app_path())?;
@@ -96,13 +98,14 @@ impl CursorHarness {
             installer_pid: None,
             installer_started_ms: chrono::Utc::now().timestamp_millis() - 1000,
         };
-        self.run_cursor_installer(&mut operation, &installer, &executable)
+        self.run_cursor_installer(native, &mut operation, &installer, &executable)
             .await?;
         self.complete_cursor_update(&mut operation).await
     }
 
     async fn run_cursor_installer(
         &self,
+        native: &NativeAgent,
         operation: &mut Operation,
         installer: &Path,
         executable: &Path,
@@ -112,6 +115,9 @@ impl CursorHarness {
         operation.installer_pid = None;
         operation.installer_started_ms = chrono::Utc::now().timestamp_millis() - 1000;
         runtime.journal(operation)?;
+        // The running service may be using the installed Node executable.
+        // Release it only after closing the editor and recording recovery.
+        self.service().stop().await?;
         self.inner.native.invalidate().await;
         runtime.phase(Phase::Installing);
         let log = runtime.root.join("installer.log");
@@ -128,9 +134,7 @@ impl CursorHarness {
                 log.display()
             )));
         }
-        self.inner
-            .native
-            .verify_originals(&operation.prepared.check)?;
+        native.verify_originals(&operation.prepared.check)?;
         Ok(())
     }
     async fn complete_cursor_update(&self, operation: &mut Operation) -> Result<()> {
@@ -151,16 +155,29 @@ impl CursorHarness {
             .backend_addr
             .read()
             .ok_or_else(|| Error::Config("BYOK server is not ready".into()))?;
-        if self.inner.store.cursor_takeover_enabled().await? {
+        let takeover = self.inner.store.cursor_takeover_enabled().await?;
+        if takeover {
             ensure_managed_installation(self.inner.native.app_path())?;
-            self.inner.native.enable(address).await?;
-            self.inner
-                .native
-                .verify_updated(&operation.prepared.check)
-                .await?;
-            self.inner.native.verify_catalog().await?;
-            self.enable_transport(address).await?;
+            let ready = async {
+                self.restart_update_package().await?;
+                self.inner.native.enable(address).await?;
+                self.inner
+                    .native
+                    .verify_updated(&operation.prepared.check)
+                    .await?;
+                self.inner.native.verify_catalog().await?;
+                self.enable_transport(address).await
+            }
+            .await;
+            if let Err(error) = ready {
+                // The pending journal keeps the installation backups for retry.
+                if let Err(cleanup) = self.disable_inner().await {
+                    tracing::warn!(%cleanup, "failed to clean up updated Cursor takeover");
+                }
+                return Err(error);
+            }
         } else {
+            self.service().stop().await?;
             self.inner.native.disable().await?;
             settings::clear_proxy_settings()?;
             self.inner.proxy.lock().await.stop().await;
@@ -169,6 +186,9 @@ impl CursorHarness {
         operation.phase = Phase::Starting;
         runtime.journal(operation)?;
         windows::launch(&executable, &operation.launch).await?;
+        if takeover && !self.service().running() {
+            return Err(Error::Config("Cursor service stopped during update".into()));
+        }
         tokio::fs::remove_file(runtime.operation_path()).await?;
         let mut progress = runtime.progress.write();
         progress.phase = Phase::Complete;
@@ -249,7 +269,8 @@ impl CursorHarness {
         if needs_install {
             ensure_management_settings()?;
         }
-        let revision = NativeAgent::patch_revision();
+        let native = self.inner.native.staged()?;
+        let revision = native.patch_revision();
         let needs_preflight = operation.prepared.patch_revision != revision;
         if needs_install || needs_preflight {
             let checksum = package::checksum(&installer).map_err(|error| {
@@ -267,6 +288,7 @@ impl CursorHarness {
         if needs_preflight {
             let check = self
                 .preflight_signed_package(
+                    &native,
                     &installer,
                     &operation.prepared.release,
                     CancellationToken::new(),
@@ -300,7 +322,7 @@ impl CursorHarness {
                 operation.launch = windows::close(&runtime.root, &executable).await?;
             }
             if needs_install {
-                self.run_cursor_installer(&mut operation, &installer, &executable)
+                self.run_cursor_installer(&native, &mut operation, &installer, &executable)
                     .await?;
             }
         }

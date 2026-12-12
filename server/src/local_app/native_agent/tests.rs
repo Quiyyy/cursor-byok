@@ -88,6 +88,8 @@ async fn fixture() -> (tempfile::TempDir, crate::store::Store, axum::Router) {
             app: directory.path().join("cursor/resources/app"),
             directory: directory.path().join("native"),
             key: "native-test-key".into(),
+
+            adapter: Default::default(),
             installed: Mutex::new(None),
         }),
     };

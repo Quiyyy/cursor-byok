@@ -80,7 +80,7 @@ export interface ModelConnectivityResult {
   output: string;
 }
 
-export type CaState = "missing" | "untrusted" | "ready" | "invalid";
+export type CaState = "missing" | "untrusted" | "ready" | "invalid" | "not_required";
 export type IntegrationState = "disabled" | "enabled" | "degraded";
 export interface CursorCapabilities {
   defaultModel: boolean;
@@ -88,6 +88,7 @@ export interface CursorCapabilities {
 }
 
 export interface CursorHarnessStatus {
+  service_pid?: number | null;
   platform: string;
   ca: CaState;
   configured_models: number;
@@ -100,8 +101,30 @@ export interface CursorHarnessStatus {
   capabilities?: CursorCapabilities | null;
 }
 
+export interface CursorServiceStatus {
+  customized?: boolean;
+  local: boolean;
+  activation?: {
+    id: string;
+    state: "waiting" | "switching" | "active" | "saved" | "rolledBack" | "failed";
+    message?: string | null;
+  } | null;
+  managedDriver?: { version: string; sha256: string } | null;
+  workspace: string;
+  hasWorkspace: boolean;
+  binding: "native";
+  pendingActivation: boolean;
+  pid: number | null;
+  recoveryPending: boolean;
+}
+
+export interface CursorServiceSync {
+  updated: string[];
+  conflicts: string[];
+}
+
 export type CursorUpdatePhase = "idle" | "up_to_date" | "checking" | "downloading" | "verifying" | "extracting" | "validating" | "ready" | "closing" | "installing" | "patching" | "starting" | "complete" | "failed";
-export type CursorUpdateUnsupportedKind = "platform" | "not_found" | "edition" | "architecture" | "invalid";
+export type CursorUpdateUnsupportedKind = "platform" | "not_found" | "edition" | "architecture" | "invalid" | "package";
 export interface CursorUpdateCandidate {
   id: string;
   version: string;
@@ -498,6 +521,13 @@ export const api = {
     return request<Overview>(`/overview${query ? `?${query}` : ""}`);
   },
   cursorHarness: () => request<CursorHarnessStatus>("/harness/cursor/status"),
+  cursorService: () => request<CursorServiceStatus>("/harness/cursor/service"),
+  prepareCursorServiceWorkspace: () => request<string>("/harness/cursor/service/workspace", { method: "POST", body: "null" }),
+  openCursorService: () => request<void>("/desktop/open-cursor-service", {method:"POST",body:"null"}),
+  configureCursorService: <T extends "check" | "activate" | "builtin" | "restore" | "sync">(action: T) =>
+    request<T extends "sync" ? CursorServiceSync : T extends "check" ? { cursor?: { version: string } } : CursorServiceStatus>(
+      "/harness/cursor/service", { method: "POST", body: JSON.stringify(action) },
+    ),
   initializeCursorCa: () => request<CursorHarnessStatus>("/harness/cursor/ca/initialize", { method: "POST" }),
   plugins: () => request<PluginDescriptor[]>("/plugins"),
   pluginOAuthBegin: (pluginId: string, resourceType: string, methodId: string, resourceId?: string) => request<PluginOAuthBegin>(`/plugins/${encodeURIComponent(pluginId)}/resources/${encodeURIComponent(resourceType)}/add/${encodeURIComponent(methodId)}/begin${resourceId ? `?resource_id=${encodeURIComponent(resourceId)}` : ""}`, { method: "POST" }),

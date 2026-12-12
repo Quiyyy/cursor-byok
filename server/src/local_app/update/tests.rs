@@ -7,6 +7,7 @@ async fn harness(root: &Path) -> CursorHarness {
             .unwrap();
     CursorHarness {
         inner: Arc::new(super::super::Inner {
+            service: Default::default(),
             native: NativeAgent::in_directory(
                 root.join("cursor/resources/app"),
                 root.join("data/native"),
@@ -83,11 +84,103 @@ async fn a_new_release_enters_package_checks_before_it_can_be_installed() {
     let cancel = CancellationToken::new();
     cancel.cancel();
 
-    let error = h.prepare_release(release, cancel).await.unwrap_err();
+    let error = h
+        .prepare_release(&h.inner.native, release, cancel)
+        .await
+        .unwrap_err();
     assert!(matches!(error, Error::Cancelled));
     assert_eq!(h.inner.update.progress.read().phase, Phase::Downloading);
     assert!(h.inner.update.progress.read().prepared.is_none());
     assert!(!h.inner.store.cursor_takeover_enabled().await.unwrap());
+}
+
+#[tokio::test]
+async fn service_preflight_and_recovery_use_the_target_build_and_saved_package() {
+    use serde_json::json;
+    let directory = tempfile::tempdir().unwrap();
+    let h = harness(directory.path()).await;
+    let app = h.inner.native.app_path();
+    let candidate = directory.path().join("candidate");
+    let product = |root: &Path, version: &str| {
+        std::fs::create_dir_all(root).unwrap();
+        std::fs::write(
+            root.join("product.json"),
+            json!({"version":version}).to_string(),
+        )
+        .unwrap();
+    };
+    product(app, "1.0.0");
+    let mut sources = CursorHarness::service_reference();
+    sources
+        .retain(|key, _| !key.contains('/') && (key.ends_with(".mjs") || key.ends_with(".json")));
+    let plan: serde_json::Value = serde_json::from_str(&sources["byok-package.json"]).unwrap();
+    sources.insert("service.mjs".into(), r#"
+        let version;
+        export function dispatch(e) {
+            switch (e.type) {
+                case "plan":
+                    version = e.installation.product.version;
+                    if (version === "3.0.0") return {...e.declaration, hostResources:[]};
+                    return e.declaration;
+                case "check":
+                    if (e.installation.product.version === "2.0.0") throw Error("unsupported build");
+                    return {ok:true};
+                case "start":
+                    if (e.installation.product.version !== version) throw Error("wrong build");
+                    return {ok:true};
+                case "exchange":
+                    if (e.message.method === "select") return {select:e.message.id};
+                    return {result:version};
+                case "providerCatalog": return {object:"list",data:e.models,version};
+                case "stop": return {ok:true};
+            }
+        }
+    "#.into());
+    let service_root = h.inner.native.service_directory();
+    std::fs::create_dir_all(&service_root).unwrap();
+    std::fs::write(
+        service_root.join("selected.json"),
+        json!({
+            "plan":plan, "sources":sources, "native_aliases":{}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    h.start_package().await.unwrap();
+    let running = h.service().pid().unwrap();
+    let staged = h.inner.native.staged().unwrap();
+    for (version, reason) in [
+        ("2.0.0", "unsupported build"),
+        ("3.0.0", "different service plan"),
+    ] {
+        product(&candidate, version);
+        let error = h
+            .service()
+            .check_update_package(&staged, &candidate)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains(reason), "{error}");
+    }
+    product(&candidate, "4.0.0");
+    let catalog = h
+        .service()
+        .check_update_package(&staged, &candidate)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(catalog["version"], "4.0.0");
+    assert_eq!(h.service().pid(), Some(running));
+    let version = || h.model_exchange(json!({"method":"version"}), json!([]));
+    assert_eq!(version().await.unwrap()["result"], "1.0.0");
+
+    // A live installation and an interrupted one with no surviving process
+    // must both serve requests for the newly installed build.
+    product(app, "4.0.0");
+    for _ in 0..2 {
+        h.restart_update_package().await.unwrap();
+        assert_eq!(version().await.unwrap()["result"], "4.0.0");
+        h.service().stop().await.unwrap();
+    }
 }
 
 #[test]

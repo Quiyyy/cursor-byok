@@ -45,13 +45,14 @@ impl ProxyRuntime {
         }
     }
 
-    pub async fn start(
+    pub(super) async fn start(
         &mut self,
         backend: SocketAddr,
         ca: LoadedCa,
         requested_port: u16,
         tab_mode: Arc<RwLock<TabMode>>,
         upstream: CursorProxy,
+        native: super::NativeAgent,
     ) -> Result<(String, u16)> {
         if let Some(url) = self.url() {
             return Ok((url, self.port.unwrap_or_default()));
@@ -66,6 +67,7 @@ impl ProxyRuntime {
             .with_rustls_connector(aws_lc_rs::default_provider())
             .with_http_handler(CursorRelay {
                 backend,
+                native,
                 tab_mode,
                 upstream,
             })
@@ -111,6 +113,7 @@ async fn bind_proxy_listener(requested_port: u16) -> Result<TcpListener> {
 
 #[derive(Clone)]
 struct CursorRelay {
+    native: super::NativeAgent,
     backend: SocketAddr,
     tab_mode: Arc<RwLock<TabMode>>,
     upstream: CursorProxy,
@@ -136,7 +139,9 @@ impl HttpHandler for CursorRelay {
             return request.into();
         }
         let id = uuid::Uuid::new_v4();
-        let locally_routed = should_route_locally(original.path(), *self.tab_mode.read());
+        let locally_routed = should_route_locally(original.path(), *self.tab_mode.read())
+            || (request.method() == hudsucker::hyper::Method::POST
+                && self.native.model_rpc_alias(original.path()).is_some());
         tracing::info!(request_id = %id, method = %request.method(), host = original.host().unwrap_or_default(),
             path = original.path(), client_addr = %ctx.client_addr,
             route = if locally_routed { "local" } else { "upstream" }, "Cursor HTTPS proxy request received");
@@ -201,30 +206,27 @@ pub fn is_cursor_host(host: &str) -> bool {
 }
 
 fn is_local_path(path: &str) -> bool {
-    matches!(
-        path,
-        "/aiserver.v1.AiService/AvailableDocs"
-            | "/aiserver.v1.DashboardService/GetEffectiveUserPlugins"
-            | "/aiserver.v1.DashboardService/GetUserPrivacyMode"
-            | "/agent.v1.AgentService/UpdateConversationMetadata"
-            | "/aiserver.v1.AiService/AvailableModels"
-            | "/aiserver.v1.AiService/GetDefaultModel"
-            | "/aiserver.v1.AiService/GetDefaultModelNudgeData"
-            | "/agent.v1.AgentService/GetNewChatNudgeParameterizedModelPicker"
-            | "/agent.v1.AgentService/GetUsableModels"
-            | "/aiserver.v1.AiService/GetUsableModels"
-            | "/aiserver.v1.AuthService/GetEmail"
-            | "/aiserver.v1.AuthService/GetUserMeta"
-            | "/aiserver.v1.DashboardService/GetMe"
-            | "/aiserver.v1.DashboardService/GetTeams"
-            | "/aiserver.v1.DashboardService/GetUserProfile"
-            | "/aiserver.v1.DashboardService/GetCurrentPeriodUsage"
-            | "/aiserver.v1.DashboardService/GetUsageLimitStatusAndActiveGrants"
-            | "/aiserver.v1.AiService/WriteGitCommitMessage"
-            | "/aiserver.v1.NetworkService/IsConnected"
-            | "/auth/full_stripe_profile"
-            | "/auth/stripe_profile"
-    )
+    crate::cursor::model_rpc::BUILTIN
+        .iter()
+        .any(|(known, _)| *known == path)
+        || matches!(
+            path,
+            "/aiserver.v1.AiService/AvailableDocs"
+                | "/aiserver.v1.DashboardService/GetEffectiveUserPlugins"
+                | "/aiserver.v1.DashboardService/GetUserPrivacyMode"
+                | "/agent.v1.AgentService/UpdateConversationMetadata"
+                | "/aiserver.v1.AuthService/GetEmail"
+                | "/aiserver.v1.AuthService/GetUserMeta"
+                | "/aiserver.v1.DashboardService/GetMe"
+                | "/aiserver.v1.DashboardService/GetTeams"
+                | "/aiserver.v1.DashboardService/GetUserProfile"
+                | "/aiserver.v1.DashboardService/GetCurrentPeriodUsage"
+                | "/aiserver.v1.DashboardService/GetUsageLimitStatusAndActiveGrants"
+                | "/aiserver.v1.AiService/WriteGitCommitMessage"
+                | "/aiserver.v1.NetworkService/IsConnected"
+                | "/auth/full_stripe_profile"
+                | "/auth/stripe_profile"
+        )
 }
 
 fn should_route_locally(path: &str, tab_mode: TabMode) -> bool {

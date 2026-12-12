@@ -1,29 +1,51 @@
+import {parse, parseExpression, traverseModule as tm, generatorModule as gm, builtin} from './vendor.bundle.mjs';
+import {compileFeature} from './structure-features.mjs';
+const {recognizeWorkbenchLayout} = builtin;
 // Enable the native Host and initialize new conversations. Cursor owns their state.
-import { parse, parseExpression } from '../../apps/desktop/node_modules/@babel/parser/lib/index.js';
-import tm from '../../apps/desktop/node_modules/@babel/traverse/lib/index.js';
-import gm from '../../apps/desktop/node_modules/@babel/generator/lib/index.js';
 import { UnsupportedOptionalBoundary } from './bundle-patch.mjs';
 const traverse = tm.default ?? tm, generate = gm.default ?? gm;
 const unsupported = () => {throw new UnsupportedOptionalBoundary('Unsupported Cursor new-conversation model boundary');};
 
 // Installed only while takeover is enabled. Keep Cursor's remote-workspace policy;
 // the Host still chooses the original backend route for ordinary official models.
-export function patchHostEnablement(source) {
-  const matches=[...source.matchAll(/this\.(_agentHostEnabled|_topologyEnabled)\s*=\s*([^;,}]+)/g)];
+export function workbenchHostStructure(source, spec = builtin.structureFeatures.workbench) {
+  const matches = [], queries = [];
+  for (const [role, layout] of [['combinedAssignments','combined'],['topologyAssignments','split'],['hostQueries',null]]) {
+    const seen = new Set();
+    for (const item of spec[role]) {
+      const field = typeof item === 'string' ? item : item.name;
+      const marker = compileFeature(layout ? 'thisAssignment' : 'returnMethod',[item],role);
+      const pattern = new RegExp(marker.source + (layout ? '\\s*([^;,}]+)' : '\\s*([^;{}]+);?\\}'), 'g');
+      for (const match of source.matchAll(pattern)) {
+        if (seen.has(match.index)) continue;
+        seen.add(match.index);
+        if (layout) matches.push({match, field, layout});
+        else queries.push(match);
+      }
+    }
+  }
+  const combinedAssignments = matches.filter(v => v.layout === 'combined').length;
+  return {matches, queries, facts:{combinedAssignments, topologyAssignments:matches.length-combinedAssignments, hostQueries:queries.length}};
+}
+
+export function patchHostEnablement(source, boundary = workbenchHostStructure(source), layout = recognizeWorkbenchLayout(boundary.facts)) {
+  const {matches, queries, facts} = boundary;
   if(matches.length!==1)throw Error('Unsupported Cursor Agent Host enablement boundary');
-  const match=matches[0], field=match[1], expression=parseExpression(match[2]);
+  const {match, field, layout: observed} = matches[0], expression=parseExpression(match[1]);
+  if (layout !== observed) {
+    throw Error(`Unsupported Workbench layout ${JSON.stringify(layout)}. Observed ${JSON.stringify(facts)}; check recognizeWorkbenchLayout.`);
+  }
   const invalid=()=>{throw Error('Unsupported Cursor Agent Host enablement policy');};
   let enabled;
-  if(field==='_agentHostEnabled'){
+  if(layout==='combined'){
     if(expression.type!=='LogicalExpression'||expression.operator!=='&&'||expression.left.type!=='LogicalExpression'||expression.left.operator!=='||'||expression.right.type!=='Identifier')invalid();
     enabled=expression.right;
   }else{
     // Newer Cursor separates rollout/topology from its lazy workspace decision.
     // Remove only the rollout gate, keeping Orbit restrictions and the original query.
-    const queries=[...source.matchAll(/isCursorAgentHostEnabled\(\)\{return ([^;{}]+);?\}/g)];
     if(queries.length!==1)invalid();
     const query=parseExpression(queries[0][1]);
-    const member=(node,name)=>node?.type==='MemberExpression'&&!node.computed&&node.object.type==='ThisExpression'&&node.property.name===name;
+    const member=(node,name)=>node?.type==='MemberExpression'&&node.object.type==='ThisExpression'&&(node.computed ? node.property.value : node.property.name)===name;
     const policy=query.right?.right;
     if(query.type!=='LogicalExpression'||query.operator!=='&&'||!member(query.left,field)||
        query.right.type!=='LogicalExpression'||query.right.operator!=='||'||!member(query.right.left,'_isGlass')||
@@ -34,7 +56,7 @@ export function patchHostEnablement(source) {
        expression.left.right.type!=='UnaryExpression'||expression.left.right.operator!=='!'||expression.left.right.argument.type!=='Identifier')invalid();
     enabled={...expression,left:expression.left.right};
   }
-  const replacement=`this.${field}=/*__byokHostEnabled*/${generate(enabled,{compact:true}).code}`;
+  const replacement=`${match[0].slice(0,match[0].indexOf("=")+1)}/*__byokHostEnabled*/${generate(enabled,{compact:true}).code}`;
   return source.slice(0,match.index)+replacement+source.slice(match.index+match[0].length);
 }
 

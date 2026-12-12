@@ -10,6 +10,7 @@ import styles from "./CursorUpdateSettingsCard.module.scss";
 
 function unsupportedLabel(kind?: CursorUpdateUnsupportedKind | null) {
   switch (kind) {
+    case "package": return t("当前接管包通过本地模型网关连接，Cursor 自行管理更新。");
     case "not_found": return t("未找到受支持的 Cursor 安装");
     case "edition": return t("当前 Cursor 不是稳定渠道的用户安装版，暂不支持由 BYOK 管理更新。");
     case "architecture": return t("当前 Cursor 不是 x64 架构安装，暂不支持由 BYOK 管理更新。");

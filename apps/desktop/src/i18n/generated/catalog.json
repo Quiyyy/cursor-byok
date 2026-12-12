@@ -7,7 +7,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 124,
+          "line": 129,
           "column": 57
         }
       ]
@@ -95,7 +95,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 391,
+          "line": 394,
           "column": 171
         }
       ]
@@ -149,8 +149,20 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 62,
+          "line": 63,
           "column": 47
+        }
+      ]
+    },
+    "0510c643fa3c7651": {
+      "source": "接管包通过本地模型网关与客户端通信。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorTakeover.tsx",
+          "line": 160,
+          "column": 60
         }
       ]
     },
@@ -230,6 +242,18 @@
         }
       ]
     },
+    "054d7e1d83be3b68": {
+      "source": "接管已关闭",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 170,
+          "column": 62
+        }
+      ]
+    },
     "05e3dfee4a583936": {
       "source": "安装包已通过签名和接管结构检查，可以安装",
       "kind": "text",
@@ -237,7 +261,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 30,
+          "line": 31,
           "column": 26
         }
       ]
@@ -318,7 +342,7 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 490,
+          "line": 493,
           "column": 73
         }
       ]
@@ -330,7 +354,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 501,
+          "line": 504,
           "column": 89
         }
       ]
@@ -371,7 +395,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 34,
+          "line": 35,
           "column": 29
         }
       ]
@@ -439,6 +463,18 @@
           "file": "features/cursor/CursorTakeover.tsx",
           "line": 18,
           "column": 30
+        }
+      ]
+    },
+    "0bd401357af01c18": {
+      "source": "原生接管服务预检通过",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 167,
+          "column": 91
         }
       ]
     },
@@ -541,7 +577,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 59,
+          "line": 60,
           "column": 125
         }
       ]
@@ -611,7 +647,7 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 500,
+          "line": 503,
           "column": 36
         }
       ]
@@ -623,7 +659,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 54,
+          "line": 59,
           "column": 43
         }
       ]
@@ -635,12 +671,12 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 138,
+          "line": 143,
           "column": 90
         },
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 174,
+          "line": 179,
           "column": 94
         }
       ]
@@ -669,7 +705,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 97,
+          "line": 98,
           "column": 115
         }
       ]
@@ -693,7 +729,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 57,
+          "line": 62,
           "column": 49
         }
       ]
@@ -722,8 +758,20 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 13,
+          "line": 14,
           "column": 30
+        }
+      ]
+    },
+    "16c4f648b9a826fa": {
+      "source": "本地模型网关已就绪。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorTakeover.tsx",
+          "line": 54,
+          "column": 37
         }
       ]
     },
@@ -801,7 +849,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 147,
+          "line": 152,
           "column": 55
         }
       ]
@@ -835,6 +883,18 @@
           "file": "features/plugins/PluginManagementPage.tsx",
           "line": 217,
           "column": 23
+        }
+      ]
+    },
+    "1a7ddd59ad04b3df": {
+      "source": "切换失败，已回到原版本",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 34,
+          "column": 31
         }
       ]
     },
@@ -886,7 +946,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 448,
+          "line": 451,
           "column": 14
         }
       ]
@@ -922,7 +982,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 391,
+          "line": 394,
           "column": 49
         }
       ]
@@ -994,7 +1054,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 71,
+          "line": 72,
           "column": 96
         }
       ]
@@ -1045,7 +1105,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 406,
+          "line": 409,
           "column": 40
         }
       ]
@@ -1088,7 +1148,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 494,
+          "line": 497,
           "column": 89
         }
       ]
@@ -1198,7 +1258,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 51,
+          "line": 56,
           "column": 45
         }
       ]
@@ -1226,7 +1286,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 27,
+          "line": 28,
           "column": 30
         }
       ]
@@ -1260,13 +1320,25 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 321,
+          "line": 324,
           "column": 80
         },
         {
           "file": "shared/ui/ModelSelect.tsx",
           "line": 210,
           "column": 65
+        }
+      ]
+    },
+    "2967a94ba4db5895": {
+      "source": "应用修改",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 215,
+          "column": 54
         }
       ]
     },
@@ -1294,6 +1366,18 @@
         }
       ]
     },
+    "2b916bca52fc5f0b": {
+      "source": "验证和应用会以当前用户权限运行 driver/ 下的代码。请只运行可信源码。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 229,
+          "column": 32
+        }
+      ]
+    },
     "2bca441ed89c1773": {
       "source": "首次使用需下载运行组件。",
       "kind": "text",
@@ -1318,7 +1402,7 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 493,
+          "line": 496,
           "column": 186
         }
       ]
@@ -1347,12 +1431,12 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 423,
+          "line": 426,
           "column": 56
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 449,
+          "line": 452,
           "column": 20
         },
         {
@@ -1387,17 +1471,17 @@
         },
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 88,
+          "line": 89,
           "column": 82
         },
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 91,
+          "line": 92,
           "column": 137
         },
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 97,
+          "line": 98,
           "column": 92
         },
         {
@@ -1447,7 +1531,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 82,
+          "line": 83,
           "column": 40
         }
       ]
@@ -1485,7 +1569,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 507,
+          "line": 510,
           "column": 70
         }
       ]
@@ -1538,7 +1622,7 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 450,
+          "line": 453,
           "column": 21
         }
       ]
@@ -1608,7 +1692,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 419,
+          "line": 422,
           "column": 36
         }
       ]
@@ -1620,7 +1704,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 492,
+          "line": 495,
           "column": 77
         }
       ]
@@ -1656,12 +1740,12 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 439,
+          "line": 442,
           "column": 35
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 442,
+          "line": 445,
           "column": 41
         }
       ]
@@ -1678,6 +1762,18 @@
         }
       ]
     },
+    "32fa86ad0e40e1ce": {
+      "source": "当前接管包通过本地模型网关连接，Cursor 自行管理更新。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/CursorUpdateSettingsCard.tsx",
+          "line": 13,
+          "column": 28
+        }
+      ]
+    },
     "334c20e1a48091b9": {
       "source": "快速开始",
       "kind": "text",
@@ -1687,6 +1783,33 @@
           "file": "features/home/HomePage.tsx",
           "line": 174,
           "column": 20
+        }
+      ]
+    },
+    "338cdbe35762d3b1": {
+      "source": "在 {path} 按 AGENTS.md 修复 Cursor 适配，保留我的修改。driver/ 以当前用户权限执行，先审阅代码。直接运行 node byok.cjs activate，核实结果并复测。勿手动开关接管，重启 Cursor 前先问我。无 Node 时向 {endpoint} POST JSON 字符串 \"activate\"，用 GET 查询结果。",
+      "kind": "template",
+      "placeholders": [
+        "path",
+        "endpoint"
+      ],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 129,
+          "column": 34
+        }
+      ]
+    },
+    "34554843906faee0": {
+      "source": "接管已停止并还原。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 143,
+          "column": 43
         }
       ]
     },
@@ -1796,7 +1919,7 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 405,
+          "line": 408,
           "column": 35
         },
         {
@@ -1905,7 +2028,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 28,
+          "line": 29,
           "column": 31
         }
       ]
@@ -1977,6 +2100,20 @@
         }
       ]
     },
+    "3d2044f01f54043a": {
+      "source": "兼容驱动 {version}",
+      "kind": "template",
+      "placeholders": [
+        "version"
+      ],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 197,
+          "column": 45
+        }
+      ]
+    },
     "3d52574ce1500561": {
       "source": "未连接",
       "kind": "text",
@@ -2003,6 +2140,30 @@
         }
       ]
     },
+    "3db7b06b5f6de0e0": {
+      "source": "工作目录",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 211,
+          "column": 51
+        }
+      ]
+    },
+    "3f65a7ab42de7e9a": {
+      "source": "打开服务源码或复制 Agent 指令后，即可验证和应用修改。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 212,
+          "column": 19
+        }
+      ]
+    },
     "3f6c25aa329163a4": {
       "source": "原接口路径会追加到此服务地址。",
       "kind": "text",
@@ -2022,7 +2183,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 392,
+          "line": 395,
           "column": 257
         }
       ]
@@ -2039,17 +2200,17 @@
         },
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 150,
+          "line": 155,
           "column": 19
         },
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 178,
+          "line": 183,
           "column": 80
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 423,
+          "line": 426,
           "column": 46
         },
         {
@@ -2242,7 +2403,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 36,
+          "line": 37,
           "column": 27
         }
       ]
@@ -2254,12 +2415,12 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 76,
+          "line": 77,
           "column": 169
         },
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 97,
+          "line": 98,
           "column": 60
         }
       ]
@@ -2283,7 +2444,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 91,
+          "line": 92,
           "column": 160
         }
       ]
@@ -2316,6 +2477,18 @@
           "file": "features/plugins/PluginResourcePanels.tsx",
           "line": 300,
           "column": 56
+        }
+      ]
+    },
+    "46942e61cca53d42": {
+      "source": "正在验证并应用…",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 164,
+          "column": 32
         }
       ]
     },
@@ -2352,7 +2525,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 408,
+          "line": 411,
           "column": 36
         }
       ]
@@ -2441,7 +2614,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 493,
+          "line": 496,
           "column": 34
         }
       ]
@@ -2473,7 +2646,7 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 427,
+          "line": 430,
           "column": 269
         }
       ]
@@ -2485,7 +2658,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 35,
+          "line": 36,
           "column": 29
         }
       ]
@@ -2533,7 +2706,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 337,
+          "line": 340,
           "column": 16
         },
         {
@@ -2550,7 +2723,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 65,
+          "line": 66,
           "column": 61
         }
       ]
@@ -2586,7 +2759,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 73,
+          "line": 74,
           "column": 108
         }
       ]
@@ -2632,8 +2805,8 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 56,
-          "column": 52
+          "line": 61,
+          "column": 53
         }
       ]
     },
@@ -2686,7 +2859,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 14,
+          "line": 15,
           "column": 28
         }
       ]
@@ -2710,17 +2883,17 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 396,
+          "line": 399,
           "column": 21
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 397,
+          "line": 400,
           "column": 22
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 404,
+          "line": 407,
           "column": 73
         }
       ]
@@ -2770,7 +2943,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 88,
+          "line": 89,
           "column": 105
         }
       ]
@@ -2808,6 +2981,18 @@
           "file": "features/settings/SettingsPage.tsx",
           "line": 204,
           "column": 27
+        }
+      ]
+    },
+    "536b114bd91e5471": {
+      "source": "如果修改了原生驱动，可能还需要重启 Cursor。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 201,
+          "column": 17
         }
       ]
     },
@@ -2880,7 +3065,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 171,
+          "line": 176,
           "column": 100
         }
       ]
@@ -2909,7 +3094,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 316,
+          "line": 319,
           "column": 50
         }
       ]
@@ -2979,7 +3164,7 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 493,
+          "line": 496,
           "column": 83
         }
       ]
@@ -2991,7 +3176,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 158,
+          "line": 163,
           "column": 20
         }
       ]
@@ -3015,7 +3200,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 32,
+          "line": 33,
           "column": 31
         }
       ]
@@ -3167,7 +3352,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 362,
+          "line": 365,
           "column": 24
         }
       ]
@@ -3308,6 +3493,18 @@
         }
       ]
     },
+    "61b81f0390d78365": {
+      "source": "适配未生效",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 35,
+          "column": 27
+        }
+      ]
+    },
     "61c7d1f758b647d5": {
       "source": "调用信息",
       "kind": "text",
@@ -3353,12 +3550,12 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 364,
+          "line": 367,
           "column": 52
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 369,
+          "line": 372,
           "column": 62
         }
       ]
@@ -3411,7 +3608,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 528,
+          "line": 558,
           "column": 23
         }
       ]
@@ -3469,6 +3666,20 @@
         }
       ]
     },
+    "65580bcf00a23577": {
+      "source": "Cursor {version} 适配预检通过。",
+      "kind": "template",
+      "placeholders": [
+        "version"
+      ],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 167,
+          "column": 37
+        }
+      ]
+    },
     "657d9cbf45ec9e6a": {
       "source": "清除筛选",
       "kind": "text",
@@ -3476,12 +3687,12 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 338,
+          "line": 341,
           "column": 45
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 401,
+          "line": 404,
           "column": 68
         },
         {
@@ -3498,7 +3709,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 147,
+          "line": 152,
           "column": 25
         }
       ]
@@ -3565,6 +3776,18 @@
         }
       ]
     },
+    "6892b551d6a01b59": {
+      "source": "默认适配",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 196,
+          "column": 45
+        }
+      ]
+    },
     "68e282dadcd4e935": {
       "source": "当前没有可用的 Cursor 更新",
       "kind": "text",
@@ -3572,7 +3795,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 24,
+          "line": 25,
           "column": 31
         }
       ]
@@ -3676,6 +3899,18 @@
         }
       ]
     },
+    "6af1ee6f008e3505": {
+      "source": "复制 Agent 指令",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 203,
+          "column": 89
+        }
+      ]
+    },
     "6b13eb773b9bb573": {
       "source": "请先保存 Cursor 中的工作。若 Cursor 正在运行，会请求正常退出并重新打开，以应用编辑器和 Harness 更新设置；取消退出将保留原配置。",
       "kind": "text",
@@ -3683,7 +3918,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 94,
+          "line": 95,
           "column": 11
         }
       ]
@@ -3697,6 +3932,18 @@
           "file": "features/plugins/PluginManagementPage.tsx",
           "line": 119,
           "column": 54
+        }
+      ]
+    },
+    "6b883de97662c948": {
+      "source": "本地适配",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 196,
+          "column": 33
         }
       ]
     },
@@ -3731,6 +3978,30 @@
           "file": "features/settings/ProxySettingsCard.tsx",
           "line": 69,
           "column": 46
+        }
+      ]
+    },
+    "6d8fd59144424fd4": {
+      "source": "停止并恢复",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 205,
+          "column": 92
+        }
+      ]
+    },
+    "6dacc291c18631dc": {
+      "source": "正在切换适配…",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 31,
+          "column": 30
         }
       ]
     },
@@ -3770,7 +4041,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 53,
+          "line": 58,
           "column": 28
         }
       ]
@@ -3796,7 +4067,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 168,
+          "line": 173,
           "column": 95
         }
       ]
@@ -3820,8 +4091,25 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 26,
+          "line": 27,
           "column": 32
+        }
+      ]
+    },
+    "72891f7a3b1ea6e2": {
+      "source": "适配",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 182,
+          "column": 25
+        },
+        {
+          "file": "shell/AppLayout.tsx",
+          "line": 63,
+          "column": 39
         }
       ]
     },
@@ -3844,12 +4132,12 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 54,
+          "line": 55,
           "column": 20
         },
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 57,
+          "line": 58,
           "column": 24
         }
       ]
@@ -3861,12 +4149,12 @@
       "refs": [
         {
           "file": "features/models/state.ts",
-          "line": 188,
+          "line": 192,
           "column": 16
         },
         {
           "file": "features/models/state.ts",
-          "line": 197,
+          "line": 201,
           "column": 18
         }
       ]
@@ -3969,7 +4257,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 101,
+          "line": 102,
           "column": 11
         }
       ]
@@ -3981,7 +4269,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 518,
+          "line": 548,
           "column": 43
         }
       ]
@@ -4005,12 +4293,12 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 331,
+          "line": 334,
           "column": 115
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 411,
+          "line": 414,
           "column": 111
         }
       ]
@@ -4039,6 +4327,18 @@
         }
       ]
     },
+    "7c6fb681d0b5ede7": {
+      "source": "正在应用…",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 215,
+          "column": 41
+        }
+      ]
+    },
     "7cc1cf151d967bda": {
       "source": "允许本机应用使用密钥调用已配置的模型，包括插件模型。",
       "kind": "text",
@@ -4063,7 +4363,7 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 488,
+          "line": 491,
           "column": 67
         }
       ]
@@ -4077,7 +4377,7 @@
       "refs": [
         {
           "file": "App.tsx",
-          "line": 61,
+          "line": 63,
           "column": 21
         }
       ]
@@ -4091,6 +4391,18 @@
           "file": "features/settings/SettingsPage.tsx",
           "line": 181,
           "column": 83
+        }
+      ]
+    },
+    "7e6b5ceb3f6a2729": {
+      "source": "没有可同步的默认更新。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 42,
+          "column": 50
         }
       ]
     },
@@ -4113,7 +4425,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 16,
+          "line": 17,
           "column": 28
         }
       ]
@@ -4142,7 +4454,7 @@
         },
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 75,
+          "line": 76,
           "column": 125
         }
       ]
@@ -4166,7 +4478,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 31,
+          "line": 32,
           "column": 28
         }
       ]
@@ -4205,7 +4517,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 462,
+          "line": 485,
           "column": 21
         }
       ]
@@ -4329,7 +4641,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 15,
+          "line": 16,
           "column": 33
         }
       ]
@@ -4367,6 +4679,18 @@
           "file": "features/settings/ExternalApiSettingsCard.tsx",
           "line": 40,
           "column": 29
+        }
+      ]
+    },
+    "869e89daf689e4b9": {
+      "source": "已复制指令，可以粘贴给你的 Agent。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 130,
+          "column": 17
         }
       ]
     },
@@ -4430,6 +4754,18 @@
         }
       ]
     },
+    "89cfe1364c028fb2": {
+      "source": "正在读取服务状态…",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 163,
+          "column": 35
+        }
+      ]
+    },
     "89f8764eb098dacf": {
       "source": "首 Token (TTFT)",
       "kind": "text",
@@ -4488,7 +4824,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 328,
+          "line": 331,
           "column": 18
         }
       ]
@@ -4512,7 +4848,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 55,
+          "line": 60,
           "column": 47
         }
       ]
@@ -4526,7 +4862,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 82,
+          "line": 83,
           "column": 158
         }
       ]
@@ -4572,7 +4908,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 141,
+          "line": 146,
           "column": 64
         }
       ]
@@ -4596,7 +4932,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 162,
+          "line": 167,
           "column": 20
         }
       ]
@@ -4634,7 +4970,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 508,
+          "line": 511,
           "column": 87
         }
       ]
@@ -4646,7 +4982,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 167,
+          "line": 172,
           "column": 49
         }
       ]
@@ -4658,7 +4994,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 392,
+          "line": 395,
           "column": 271
         }
       ]
@@ -4752,6 +5088,18 @@
         }
       ]
     },
+    "931438a10f2303bd": {
+      "source": "同步默认更新",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 222,
+          "column": 83
+        }
+      ]
+    },
     "939e0f55c2668dfa": {
       "source": "默认 {size}",
       "kind": "template",
@@ -4802,12 +5150,12 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 391,
+          "line": 394,
           "column": 243
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 407,
+          "line": 410,
           "column": 36
         }
       ]
@@ -4831,7 +5179,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 462,
+          "line": 465,
           "column": 11
         }
       ]
@@ -4841,6 +5189,11 @@
       "kind": "text",
       "placeholders": [],
       "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 222,
+          "column": 70
+        },
         {
           "file": "features/plugins/PluginSettingsModal.tsx",
           "line": 115,
@@ -4882,6 +5235,18 @@
         }
       ]
     },
+    "96c94b828a4337c8": {
+      "source": "请在桌面应用中编辑和管理 Cursor 适配源码。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "demo/api.ts",
+          "line": 218,
+          "column": 30
+        }
+      ]
+    },
     "979a332955c855bf": {
       "source": "详情",
       "kind": "text",
@@ -4901,7 +5266,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 33,
+          "line": 34,
           "column": 29
         }
       ]
@@ -4951,7 +5316,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 86,
+          "line": 87,
           "column": 45
         }
       ]
@@ -4963,7 +5328,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 171,
+          "line": 176,
           "column": 83
         }
       ]
@@ -5062,12 +5427,12 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 332,
+          "line": 335,
           "column": 59
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 409,
+          "line": 412,
           "column": 34
         },
         {
@@ -5101,7 +5466,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 52,
+          "line": 57,
           "column": 33
         }
       ]
@@ -5151,6 +5516,18 @@
           "file": "features/plugins/PluginSettingsModal.tsx",
           "line": 54,
           "column": 26
+        }
+      ]
+    },
+    "9f07d2ce4115f575": {
+      "source": "更多操作",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 179,
+          "column": 10
         }
       ]
     },
@@ -5305,12 +5682,12 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 426,
+          "line": 429,
           "column": 20
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 433,
+          "line": 436,
           "column": 193
         },
         {
@@ -5367,7 +5744,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 171,
+          "line": 176,
           "column": 38
         }
       ]
@@ -5420,7 +5797,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 88,
+          "line": 89,
           "column": 50
         }
       ]
@@ -5451,6 +5828,18 @@
         }
       ]
     },
+    "a501f1dfeb11c2e4": {
+      "source": "恢复 BYOK 随附的默认适配，保留工作目录中的源码。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 225,
+          "column": 51
+        }
+      ]
+    },
     "a5210177430a5ab2": {
       "source": "添加 API 模型，或连接账号导入模型。",
       "kind": "text",
@@ -5458,7 +5847,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 329,
+          "line": 332,
           "column": 16
         }
       ]
@@ -5525,7 +5914,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 427,
+          "line": 430,
           "column": 281
         }
       ]
@@ -5537,7 +5926,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 25,
+          "line": 26,
           "column": 29
         }
       ]
@@ -5650,12 +6039,12 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 56,
-          "column": 32
+          "line": 61,
+          "column": 33
         },
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 147,
+          "line": 152,
           "column": 74
         }
       ]
@@ -5672,6 +6061,18 @@
         }
       ]
     },
+    "abcded539b5bbf63": {
+      "source": "新适配已生效",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 32,
+          "column": 27
+        }
+      ]
+    },
     "ac35898a503074dc": {
       "source": "尚无更新检查结果",
       "kind": "text",
@@ -5679,7 +6080,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 23,
+          "line": 24,
           "column": 25
         }
       ]
@@ -5725,8 +6126,8 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 155,
-          "column": 46
+          "line": 160,
+          "column": 86
         }
       ]
     },
@@ -5765,7 +6166,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 391,
+          "line": 394,
           "column": 132
         }
       ]
@@ -5782,7 +6183,7 @@
         },
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 139,
+          "line": 144,
           "column": 10
         },
         {
@@ -5792,7 +6193,7 @@
         },
         {
           "file": "shell/AppLayout.tsx",
-          "line": 125,
+          "line": 126,
           "column": 92
         }
       ]
@@ -5806,7 +6207,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 63,
+          "line": 64,
           "column": 42
         }
       ]
@@ -5844,7 +6245,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 17,
+          "line": 18,
           "column": 21
         }
       ]
@@ -5914,7 +6315,7 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 433,
+          "line": 436,
           "column": 49
         }
       ]
@@ -5938,7 +6339,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 81,
+          "line": 82,
           "column": 33
         }
       ]
@@ -6127,8 +6528,13 @@
       "placeholders": [],
       "refs": [
         {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 206,
+          "column": 123
+        },
+        {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 325,
+          "line": 328,
           "column": 62
         },
         {
@@ -6138,7 +6544,7 @@
         },
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 59,
+          "line": 60,
           "column": 97
         }
       ]
@@ -6150,7 +6556,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 178,
+          "line": 183,
           "column": 103
         }
       ]
@@ -6201,6 +6607,11 @@
       "kind": "text",
       "placeholders": [],
       "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 226,
+          "column": 97
+        },
         {
           "file": "features/settings/CommitSettingsCard.tsx",
           "line": 187,
@@ -6264,7 +6675,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 91,
+          "line": 92,
           "column": 103
         }
       ]
@@ -6293,12 +6704,12 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 438,
+          "line": 441,
           "column": 45
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 441,
+          "line": 444,
           "column": 42
         }
       ]
@@ -6353,7 +6764,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 457,
+          "line": 460,
           "column": 70
         }
       ]
@@ -6406,8 +6817,8 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 49,
-          "column": 23
+          "line": 54,
+          "column": 55
         }
       ]
     },
@@ -6423,6 +6834,18 @@
         }
       ]
     },
+    "c63b00d594e616f8": {
+      "source": "打开服务源码",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 204,
+          "column": 71
+        }
+      ]
+    },
     "c678e7467a7fe948": {
       "source": "模型与路由",
       "kind": "text",
@@ -6432,6 +6855,18 @@
           "file": "features/calls/CallDetails.tsx",
           "line": 51,
           "column": 14
+        }
+      ]
+    },
+    "c725500abce15983": {
+      "source": "正在验证…",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 218,
+          "column": 38
         }
       ]
     },
@@ -6454,7 +6889,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 419,
+          "line": 422,
           "column": 24
         }
       ]
@@ -6517,7 +6952,7 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 413,
+          "line": 416,
           "column": 25
         },
         {
@@ -6554,6 +6989,18 @@
         }
       ]
     },
+    "ca8a51d0d6c78f90": {
+      "source": "将随 BYOK 发布的默认更新合并到草稿，保留你的修改。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 220,
+          "column": 61
+        }
+      ]
+    },
     "cb2f1709f983d2f4": {
       "source": "模型名称",
       "kind": "text",
@@ -6585,7 +7032,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 91,
+          "line": 92,
           "column": 81
         }
       ]
@@ -6633,6 +7080,18 @@
           "file": "features/settings/SettingsPage.tsx",
           "line": 284,
           "column": 22
+        }
+      ]
+    },
+    "cfb679d2dffdd8ea": {
+      "source": "已保留本地修改。请手动合并以下文件。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 44,
+          "column": 11
         }
       ]
     },
@@ -6727,7 +7186,7 @@
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 438,
+          "line": 441,
           "column": 27
         }
       ]
@@ -6739,12 +7198,12 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 427,
+          "line": 430,
           "column": 241
         },
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 66,
+          "line": 67,
           "column": 61
         },
         {
@@ -6864,7 +7323,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 435,
+          "line": 438,
           "column": 27
         }
       ]
@@ -6876,7 +7335,7 @@
       "refs": [
         {
           "file": "shell/AppLayout.tsx",
-          "line": 98,
+          "line": 99,
           "column": 54
         }
       ]
@@ -6893,6 +7352,18 @@
         }
       ]
     },
+    "d972857ae3daa0d2": {
+      "source": "当前请求结束后自动切换",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 30,
+          "column": 28
+        }
+      ]
+    },
     "da521d1c1cbd36af": {
       "source": "需要授权安装证书",
       "kind": "text",
@@ -6900,7 +7371,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 180,
+          "line": 185,
           "column": 18
         }
       ]
@@ -6941,7 +7412,7 @@
       "refs": [
         {
           "file": "shell/AppLayout.tsx",
-          "line": 110,
+          "line": 111,
           "column": 84
         }
       ]
@@ -6997,6 +7468,18 @@
         }
       ]
     },
+    "dde748dda72a4a4a": {
+      "source": "仅验证",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 218,
+          "column": 51
+        }
+      ]
+    },
     "de8184da1ef88d03": {
       "source": "已配置",
       "kind": "text",
@@ -7045,7 +7528,7 @@
         },
         {
           "file": "shell/AppLayout.tsx",
-          "line": 109,
+          "line": 110,
           "column": 20
         }
       ]
@@ -7136,7 +7619,19 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 359,
+          "line": 362,
+          "column": 26
+        }
+      ]
+    },
+    "e1a8421f2a93a9ed": {
+      "source": "已保存，下次开启接管时生效",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 33,
           "column": 26
         }
       ]
@@ -7193,6 +7688,18 @@
           "file": "features/settings/CommitSettingsCard.tsx",
           "line": 167,
           "column": 24
+        }
+      ]
+    },
+    "e3664d511ad63761": {
+      "source": "请先完成上次接管的还原。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 166,
+          "column": 23
         }
       ]
     },
@@ -7342,6 +7849,18 @@
         }
       ]
     },
+    "e94ffce169517b76": {
+      "source": "接管已就绪",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 170,
+          "column": 49
+        }
+      ]
+    },
     "e9d8d890d33584e8": {
       "source": "没有可用的重置卡。",
       "kind": "text",
@@ -7366,6 +7885,18 @@
         }
       ]
     },
+    "eb0379d6cbf4c4ac": {
+      "source": "无法读取接管状态",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 162,
+          "column": 34
+        }
+      ]
+    },
     "eb11e2df1d8ae387": {
       "source": "上游地址",
       "kind": "text",
@@ -7385,7 +7916,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 435,
+          "line": 438,
           "column": 44
         }
       ]
@@ -7397,7 +7928,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 181,
+          "line": 186,
           "column": 16
         }
       ]
@@ -7409,7 +7940,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 361,
+          "line": 364,
           "column": 19
         }
       ]
@@ -7447,7 +7978,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 178,
+          "line": 183,
           "column": 53
         }
       ]
@@ -7483,7 +8014,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 55,
+          "line": 56,
           "column": 19
         }
       ]
@@ -7526,7 +8057,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 29,
+          "line": 30,
           "column": 31
         }
       ]
@@ -7538,7 +8069,7 @@
       "refs": [
         {
           "file": "features/models/CursorSettingsPage.tsx",
-          "line": 323,
+          "line": 326,
           "column": 18
         }
       ]
@@ -7550,7 +8081,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorTakeover.tsx",
-          "line": 57,
+          "line": 62,
           "column": 35
         }
       ]
@@ -7574,7 +8105,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 95,
+          "line": 96,
           "column": 11
         }
       ]
@@ -7673,7 +8204,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 50,
+          "line": 51,
           "column": 29
         }
       ]
@@ -7699,6 +8230,20 @@
           "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
           "line": 43,
           "column": 35
+        }
+      ]
+    },
+    "f7ce4f080b104194": {
+      "source": "已将 {count} 个文件同步到草稿，应用后生效。",
+      "kind": "template",
+      "placeholders": [
+        "count"
+      ],
+      "refs": [
+        {
+          "file": "features/cursor/CursorServicePage.tsx",
+          "line": 41,
+          "column": 32
         }
       ]
     },
@@ -7909,7 +8454,7 @@
       "refs": [
         {
           "file": "features/settings/CursorUpdateSettingsCard.tsx",
-          "line": 89,
+          "line": 90,
           "column": 11
         }
       ]
@@ -7984,12 +8529,12 @@
         },
         {
           "file": "shell/AppLayout.tsx",
-          "line": 112,
+          "line": 113,
           "column": 34
         },
         {
           "file": "shell/AppLayout.tsx",
-          "line": 113,
+          "line": 114,
           "column": 105
         }
       ]

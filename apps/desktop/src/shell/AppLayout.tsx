@@ -7,7 +7,7 @@ import { PageLayout } from "./layout/PageLayout";
 import controls from "../shared/ui/Controls.module.scss";
 import { Icon } from "../shared/ui/Icon";
 import { TooltipTrigger } from "../shared/ui/TooltipTrigger";
-import { callsIcon, gearIcon, helpIcon, modelsIcon, overviewIcon, pluginsIcon } from "../shared/ui/icons";
+import { callsIcon, codeIcon, gearIcon, helpIcon, modelsIcon, overviewIcon, pluginsIcon } from "../shared/ui/icons";
 import { useMessage } from "../shared/ui/message";
 import { initializeApp, refreshPage } from "./refresh";
 import { modelChoices } from "../features/models/choices";
@@ -21,7 +21,7 @@ import styles from "./AppLayout.module.scss";
 import { CursorTakeover } from "../features/cursor/CursorTakeover";
 import { PageActionsTarget } from "./PageActions";
 
-const keptAlivePages = ["/", "/calls", "/settings", "/models", "/providers"];
+const keptAlivePages = ["/", "/calls", "/settings", "/models", "/providers", "/cursor-service"];
 const tutorialReadStorageKey = "cursor-byok:tutorial-read";
 const tutorialUrl = "https://github.com/Quiyyy/cursor-byok/blob/main/README-CN.md";
 const FOCUS_REFRESH_INTERVAL_MS = 15_000;
@@ -60,6 +60,7 @@ export function AppLayout() {
     { path: "/calls", label: t("调用"), icon: callsIcon },
     { path: "/models", label: t("模型"), icon: modelsIcon },
     { path: "/providers", label: t("插件"), icon: pluginsIcon },
+    { path: "/cursor-service", label: t("适配"), icon: codeIcon },
   ];
 
   // Data refreshes when the window regains focus instead of via a manual button.

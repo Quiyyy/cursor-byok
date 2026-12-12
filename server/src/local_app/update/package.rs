@@ -127,6 +127,11 @@ pub(super) struct Release {
     pub url: String,
 }
 impl Release {
+    pub(super) fn from_metadata(metadata: serde_json::Value) -> Result<Self> {
+        let release: Self = serde_json::from_value(metadata)?;
+        release.validate()?;
+        Ok(release)
+    }
     pub fn validate(&self) -> Result<()> {
         let version =
             semver::Version::parse(&self.version).map_err(|e| Error::Config(e.to_string()))?;
@@ -154,21 +159,49 @@ pub(super) fn official_package_url(value: &str) -> bool {
     })
 }
 
-pub(super) async fn latest(store: &Store, current: &Product) -> Result<Option<Release>> {
-    // Use a stable, non-identifying cohort for the official update service.
-    let cohort = uuid::Uuid::nil();
-    let url = format!(
-        "https://api2.cursor.sh/updates/api/update/win32-x64-user/cursor/{}/{cohort}/stable",
-        current.version
-    );
-    let response = network::client_builder(store)
+#[derive(Deserialize)]
+pub(in crate::local_app) struct DiscoveryRequest {
+    url: String,
+    #[serde(default)]
+    body: Option<serde_json::Value>,
+}
+impl DiscoveryRequest {
+    pub(in crate::local_app) fn parse(value: serde_json::Value) -> Result<Self> {
+        let request: Self = serde_json::from_value(value)?;
+        let url = url::Url::parse(&request.url).map_err(|e| Error::Config(e.to_string()))?;
+        if url.scheme() != "https"
+            || !url
+                .host_str()
+                .is_some_and(|host| host.ends_with(".cursor.sh") || host.ends_with(".cursor.com"))
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.port().is_some()
+        {
+            return Err(Error::Config(
+                "Cursor update discovery requires an official HTTPS origin".into(),
+            ));
+        }
+        Ok(request)
+    }
+}
+
+pub(super) async fn latest(
+    store: &Store,
+    current: &Product,
+    native: &crate::local_app::NativeAgent,
+) -> Result<Option<Release>> {
+    let request = DiscoveryRequest::parse(native.update_request(&current.version).await?)?;
+    let client = network::client_builder(store)
         .await?
         .redirect(reqwest::redirect::Policy::none())
-        .build()?
-        .get(url)
-        .timeout(Duration::from_secs(30))
-        .send()
-        .await?;
+        .build()?;
+    let response = match request.body {
+        Some(body) => client.post(request.url).json(&body),
+        None => client.get(request.url),
+    }
+    .timeout(Duration::from_secs(30))
+    .send()
+    .await?;
     if response.status() == reqwest::StatusCode::NO_CONTENT {
         return Ok(None);
     }
@@ -176,8 +209,7 @@ pub(super) async fn latest(store: &Store, current: &Product) -> Result<Option<Re
     if bytes.len() > 64 * 1024 {
         return Err(Error::Config("Cursor update metadata is too large".into()));
     }
-    let release: Release = serde_json::from_slice(&bytes)?;
-    release.validate()?;
+    let release = Release::from_metadata(native.update_metadata(&bytes).await?)?;
     if semver::Version::parse(&release.version).unwrap()
         <= semver::Version::parse(&current.version).unwrap()
     {
@@ -365,6 +397,18 @@ pub(super) fn extract(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn discovery_can_change_request_shape_but_stays_on_official_hosts() {
+        let request=DiscoveryRequest::parse(serde_json::json!({"url":"https://api.cursor.com/v2/latest","body":{"release":"example"}})).unwrap();
+        assert_eq!(request.body.unwrap()["release"], "example");
+        for url in [
+            "http://api2.cursor.sh/latest",
+            "https://api.cursor.com.example.org/",
+            "https://example.org/",
+        ] {
+            assert!(DiscoveryRequest::parse(serde_json::json!({"url":url})).is_err());
+        }
+    }
     #[test]
     fn packages_are_scoped_to_stable_official_user_installers() {
         assert!(official_package_url(

@@ -1,0 +1,5 @@
+{
+  "version": 2,
+  "binding": "native",
+  "hostResources": ["managedInstallation"]
+}

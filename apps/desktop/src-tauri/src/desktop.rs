@@ -123,13 +123,32 @@ async fn open_external_url_handler(
         .map_err(|error| (StatusCode::BAD_REQUEST, error))
 }
 
-fn desktop_api_router(app: AppHandle) -> Router {
+fn desktop_api_router(app: AppHandle, harness: cursor_server::local_app::CursorHarness) -> Router {
     Router::new()
+        .route(
+            "/__byok-api__/api/desktop/open-cursor-service",
+            post(open_cursor_service),
+        )
         .route(
             "/__byok-api__/api/desktop/open-external-url",
             post(open_external_url_handler),
         )
         .layer(Extension(app))
+        .layer(Extension(harness))
+}
+
+async fn open_cursor_service(
+    Extension(app): Extension<AppHandle>,
+    Extension(harness): Extension<cursor_server::local_app::CursorHarness>,
+    Json(()): Json<()>,
+) -> std::result::Result<StatusCode, (StatusCode, String)> {
+    let dir = harness
+        .service_workspace()
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    app.opener()
+        .open_path(dir.to_string_lossy(), None::<&str>)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn create_main_window(
@@ -271,8 +290,9 @@ pub fn run() -> ExitCode {
                 ));
                 config
             };
-            let server = tauri::async_runtime::block_on(App::new(config))?
-                .merge_router(desktop_api_router(app.handle().clone()));
+            let server = tauri::async_runtime::block_on(App::new(config))?;
+            let desktop = desktop_api_router(app.handle().clone(), server.harness());
+            let server = server.merge_router(desktop);
             #[cfg(not(dev))]
             let server = server.merge_router(frontend::router(app.handle().clone()));
             let listener = tauri::async_runtime::block_on(server.bind())?;

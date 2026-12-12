@@ -1,14 +1,17 @@
 //! Coordinates a checked official package, the existing BYOK patcher and one Cursor restart.
 mod install;
 mod package;
+pub(super) use package::DiscoveryRequest;
 mod prepare;
 #[cfg(test)]
 mod tests;
 mod windows;
 
+#[cfg(test)]
+use super::NativeAgent;
 use super::{settings, CursorHarness};
 use crate::{
-    local_app::native_agent::{NativeAgent, NativeCapabilities, NativeCheck},
+    local_app::native_agent::{NativeCapabilities, NativeCheck},
     Error, Result,
 };
 use parking_lot::RwLock;
@@ -45,6 +48,7 @@ pub enum Phase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UnsupportedKind {
+    Package,
     Platform,
     NotFound,
     Edition,
@@ -228,14 +232,29 @@ fn atomic_json(path: &Path, value: &impl Serialize) -> Result<()> {
 }
 
 impl CursorHarness {
+    pub(crate) async fn check_adapter_update(
+        &self,
+        sample: &serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let metadata = self.inner.native.draft_update_metadata(sample).await?;
+        Ok(serde_json::to_value(package::Release::from_metadata(
+            metadata,
+        )?)?)
+    }
     pub async fn cursor_update_status(&self) -> Result<Status> {
         let saved = self.inner.store.cursor_update_settings().await?;
         let runtime = &self.inner.update;
         let current = package::Product::inspect(self.inner.native.app_path());
         let progress = runtime.progress.read();
         let busy = runtime.gate.try_lock().is_err();
-        let supported = windows::supported() && (current.is_ok() || busy);
-        let (unsupported_kind, reason) = if !windows::supported() {
+        let requested = self.service().supports_update_management()?;
+        let supported = requested && windows::supported() && (current.is_ok() || busy);
+        let (unsupported_kind, reason) = if !requested {
+            (
+                Some(UnsupportedKind::Package),
+                Some("Package does not manage the Cursor installation".into()),
+            )
+        } else if !windows::supported() {
             (
                 Some(UnsupportedKind::Platform),
                 Some("Cursor update management supports Windows x64 only".into()),
@@ -277,6 +296,11 @@ impl CursorHarness {
             .try_lock()
             .map_err(|_| Error::Busy("Cursor takeover or update is in progress".into()))?;
         let runtime = &self.inner.update;
+        if enabled && !self.service().supports_update_management()? {
+            return Err(Error::Config(
+                "This package does not request managed Cursor installation".into(),
+            ));
+        }
         runtime.ensure_accepting()?;
         let gate = runtime.gate.clone().try_lock_owned().map_err(|_| {
             Error::Busy(
@@ -358,6 +382,11 @@ impl CursorHarness {
         self.cursor_update_status().await
     }
     pub async fn check_cursor_update(&self) -> Result<Status> {
+        if !self.service().supports_update_management()? {
+            return Err(Error::Config(
+                "The package does not request managed Cursor updates".into(),
+            ));
+        }
         let runtime = &self.inner.update;
         if runtime.pending() {
             return Err(Error::Busy(

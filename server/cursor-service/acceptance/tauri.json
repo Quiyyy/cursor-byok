@@ -1,0 +1,4 @@
+{
+  "identifier": "dev.cursorbyok.service-acceptance",
+  "bundle": { "createUpdaterArtifacts": false }
+}

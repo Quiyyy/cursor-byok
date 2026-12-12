@@ -221,6 +221,43 @@ pub fn api_router(service: ControlState) -> Router {
             get(settings::get_pricing_settings).put(settings::update_pricing_settings),
         )
         .route(
+            "/__byok-api__/api/harness/cursor/service",
+            get(harness::service_status).post(harness::service_action),
+        )
+        .route(
+            "/__byok-api__/api/harness/cursor/service/workspace",
+            post(harness::service_workspace),
+        )
+        .route(
+            "/__byok-api__/api/harness/cursor/service/reference",
+            get(harness::service_reference),
+        )
+        .route("/__byok-api__/api/harness/cursor/service/installation", get(harness::service_installation))
+        .route(
+            "/__byok-api__/api/harness/cursor/adapter",
+            get(harness::adapter_status).post(harness::adapter_action),
+        )
+        .route(
+            "/__byok-api__/api/harness/cursor/adapter/structure",
+            get(harness::adapter_structure).post(harness::adapter_draft_structure),
+        )
+        .route(
+            "/__byok-api__/api/harness/cursor/adapter/reference",
+            get(harness::adapter_reference),
+        )
+        .route(
+            "/__byok-api__/api/harness/cursor/adapter/check-default-model",
+            post(harness::adapter_default_model_samples),
+        )
+        .route(
+            "/__byok-api__/api/harness/cursor/adapter/workspace",
+            post(harness::adapter_workspace),
+        )
+        .route(
+            "/__byok-api__/api/harness/cursor/adapter/check-update",
+            post(harness::adapter_update_sample),
+        )
+        .route(
             "/__byok-api__/api/harness/cursor/status",
             get(harness::status),
         )

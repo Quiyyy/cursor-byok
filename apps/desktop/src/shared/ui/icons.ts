@@ -26,6 +26,7 @@ export const windowRestoreIcon = icon('<path fill="currentColor" d="M4 8h4V4h12v
 
 // Line icons (lucide family, stroke = currentColor) for navigation and row actions.
 const line = (body: string): IconifyIcon => icon(`<g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${body}</g>`);
+export const codeIcon = line('<path d="m7 7-5 5 5 5m10-10 5 5-5 5m-4-14-4 18"/>');
 export const overviewIcon = line('<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>');
 export const callsIcon = line('<path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/>');
 export const modelsIcon = line('<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>');

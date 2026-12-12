@@ -111,7 +111,7 @@ impl CaManager {
             CaState::Invalid => {
                 return Err(Error::Config("CA files are incomplete or invalid".into()))
             }
-            CaState::Ready => return Ok(()),
+            CaState::Ready | CaState::NotRequired => return Ok(()),
             CaState::Missing => self.generate()?,
             CaState::Untrusted => {}
         }

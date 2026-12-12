@@ -24,7 +24,8 @@ Development, documentation, issues, and releases are maintained in **[Quiyyy/cur
 - **Model connections:** OpenAI Responses, OpenAI Chat Completions, and Anthropic Messages compatible endpoints; custom headers, reasoning settings, and request parameters.
 - **Account connections:** built-in Codex, Grok, and Google integrations, model synchronization, account status, and credential renewal where supported.
 - **Model management:** add, edit, duplicate into a draft, group, reorder, and test models. Model configuration and tests do not require enabling Cursor takeover.
-- **Cursor takeover:** the **Cursor** switch at the bottom of the sidebar controls the local integration. Enable it after completing certificate preparation; switching it off restores the native entry files and removes the managed local proxy configuration.
+- Use the **Cursor** switch at the bottom of the sidebar to enable takeover. The default integration requires a local certificate. Switching it off restores the native entry files and removes the managed proxy settings.
+- If a Cursor update breaks integration, open **Adapter** and copy the instructions so your coding agent can fix the adapter, apply it and check the result. You can also edit the source yourself. Validation and activation run local driver code, so use only trusted sources. [Usage guide](./docs/GETTING_STARTED.md#适配)
 - **Usage and diagnostics:** call history, token usage, cache statistics, estimated cost, and daily activity.
 - **Desktop app:** Windows, macOS, and Linux; Chinese, English, and Portuguese; light and dark themes.
 

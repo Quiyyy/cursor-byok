@@ -9,6 +9,7 @@ import { updateStore } from "./shared/store/updateStore";
 import styles from "./App.module.scss";
 
 const HomePage = lazy(() => import("./features/home/HomePage").then((module) => ({ default: module.HomePage })));
+const CursorServicePage = lazy(() => import("./features/cursor/CursorServicePage").then((module) => ({ default: module.CursorServicePage })));
 const CallsPage = lazy(() => import("./features/calls/CallsPage").then((module) => ({ default: module.CallsPage })));
 const CallDetailsPage = lazy(() => import("./features/calls/CallDetailsPage").then((module) => ({ default: module.CallDetailsPage })));
 const CursorSettingsPage = lazy(() => import("./features/models/CursorSettingsPage").then((module) => ({ default: module.CursorSettingsPage })));
@@ -30,6 +31,7 @@ export function App() {
           <Route element={<AppFrame />}>
             <Route element={<AppLayout />}>
               <Route index element={lazyRoute(<HomePage />)} />
+              <Route path="cursor-service" element={lazyRoute(<CursorServicePage />)} />
               <Route path="calls" element={lazyRoute(<CallsPage />)} />
               <Route path="models" element={lazyRoute(<CursorSettingsPage />)} />
               <Route path="providers" element={lazyRoute(<PluginManagementPage />)} />
