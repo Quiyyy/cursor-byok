@@ -1,20 +1,24 @@
 //! Uses Cursor's default-model RPCs; never changes an existing conversation.
 use axum::{
     body::{to_bytes, Body},
-    extract::{Extension, State},
+    extract::Extension,
     http::{header, Request, Response},
 };
 use prost::Message;
+use serde::Serialize;
+use serde_json::{json, Value};
 
-use super::CursorServices;
+use super::ModelRoute;
 use crate::{
     api::cursor::proxy::{self, CursorProxy},
+    cursor::{model_request::ModelRequest, model_rpc::ModelRpc},
     plugin::PluginRegistry,
     store::Store,
     Error, Result,
 };
 
-#[derive(Clone, PartialEq, Message)]
+#[derive(Clone, PartialEq, Message, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct DefaultModelResponse {
     #[prost(string, tag = "1")]
     model: String,
@@ -26,7 +30,8 @@ struct DefaultModelResponse {
     next_default_set_date: String,
 }
 
-#[derive(Clone, PartialEq, Message)]
+#[derive(Clone, PartialEq, Message, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ModelNudgeResponse {
     #[prost(string, tag = "1")]
     nudge_date: String,
@@ -34,8 +39,68 @@ struct ModelNudgeResponse {
     should_default_switch_on_new_chat: bool,
 }
 
-#[derive(Clone, PartialEq, Message)]
+#[derive(Clone, PartialEq, Message, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct NoNewChatNudge {}
+
+const DEFAULT: &str = "GetDefaultModel";
+const NUDGE: &str = "GetDefaultModelNudgeData";
+const NEW_CHAT: &str = "GetNewChatNudgeParameterizedModelPicker";
+
+fn configured_response(id: String, date: String) -> DefaultModelResponse {
+    DefaultModelResponse {
+        model: id.clone(),
+        thinking_model: id,
+        max_mode: false,
+        next_default_set_date: date,
+    }
+}
+
+fn nudge_response() -> ModelNudgeResponse {
+    ModelNudgeResponse {
+        nudge_date: "0".into(),
+        should_default_switch_on_new_chat: false,
+    }
+}
+
+fn sample(method: &str, value: &impl Serialize, original: &[u8], request: &ModelRequest) -> Value {
+    json!({"method":method, "value":value, "original":original,"request":request})
+}
+
+pub(crate) fn diagnostic_samples() -> Vec<Value> {
+    fn make(method: &str, msg: impl Message + Serialize) -> Value {
+        let service = if method == NEW_CHAT {
+            "agent.v1.AgentService"
+        } else {
+            "aiserver.v1.AiService"
+        };
+        let request = ModelRequest {
+            path: format!("/{service}/{method}"),
+            fields: Default::default(),
+            payload: Vec::new(),
+        };
+        sample(method, &msg, &msg.encode_to_vec(), &request)
+    }
+    vec![
+        make(DEFAULT, DefaultModelResponse::default()),
+        make(
+            DEFAULT,
+            configured_response("byok:check".into(), "1".into()),
+        ),
+        make(NUDGE, nudge_response()),
+        make(NEW_CHAT, NoNewChatNudge {}),
+    ]
+}
+
+pub(crate) fn validate_reply(method: &str, bytes: &[u8]) -> Result<()> {
+    // An empty protobuf schema accepts unknown fields and still checks the wire encoding.
+    NoNewChatNudge::decode(bytes).map_err(|error| {
+        Error::Config(format!(
+            "encodeDefaultModelReply returned invalid protobuf for {method}: {error}"
+        ))
+    })?;
+    Ok(())
+}
 
 pub(crate) async fn validate(
     store: &Store,
@@ -57,88 +122,80 @@ pub(crate) async fn validate(
     ))
 }
 
-pub async fn get_default_model(
-    State(services): State<CursorServices>,
-    Extension(proxy): Extension<CursorProxy>,
+pub(crate) async fn respond(
+    route: ModelRoute,
+    proxy: CursorProxy,
     request: Request<Body>,
 ) -> Result<Response<Body>> {
+    let services = &route.services;
     let settings = services.store().cursor_model_settings().await?;
     if settings.model_id.is_empty() {
-        // The creation hook only needs the locally configured override. An
-        // unconfigured override must not make new chats depend on an upstream RPC.
-        if request
-            .headers()
-            .get("x-cursor-byok-default-only")
-            .is_some_and(|v| v == "1")
+        // The creation hook only asks for the local override. A missing override
+        // must not make a new conversation depend on a remote request.
+        if route.method == ModelRpc::GetDefaultModel
+            && request
+                .headers()
+                .get("x-cursor-byok-default-only")
+                .is_some_and(|v| v == "1")
         {
-            return respond(request, DefaultModelResponse::default()).await;
+            return encode(&route, request, DEFAULT, DefaultModelResponse::default()).await;
         }
         return proxy::forward(Extension(proxy), request).await;
     }
-    validate(services.store(), services.plugins(), &settings.model_id).await?;
-    let id = format!("byok:{}", settings.model_id);
-    respond(
-        request,
-        DefaultModelResponse {
-            model: id.clone(),
-            thinking_model: id,
-            max_mode: false,
-            next_default_set_date: settings.updated_at_ms.to_string(),
-        },
-    )
-    .await
-}
-
-pub async fn get_model_nudge(
-    State(services): State<CursorServices>,
-    Extension(proxy): Extension<CursorProxy>,
-    request: Request<Body>,
-) -> Result<Response<Body>> {
-    if services
-        .store()
-        .cursor_model_settings()
-        .await?
-        .model_id
-        .is_empty()
-    {
-        return proxy::forward(Extension(proxy), request).await;
+    match route.method {
+        ModelRpc::GetDefaultModel => {
+            validate(services.store(), services.plugins(), &settings.model_id).await?;
+            let id = format!("byok:{}", settings.model_id);
+            encode(
+                &route,
+                request,
+                DEFAULT,
+                configured_response(id, settings.updated_at_ms.to_string()),
+            )
+            .await
+        }
+        // A new-chat promotion must not replace a configured model or existing selection.
+        ModelRpc::GetDefaultModelNudgeData => {
+            encode(&route, request, NUDGE, nudge_response()).await
+        }
+        ModelRpc::GetNewChatNudgeParameterizedModelPicker => {
+            encode(&route, request, NEW_CHAT, NoNewChatNudge {}).await
+        }
+        _ => unreachable!("only default-model operations reach this handler"),
     }
-    // A new-chat nudge resets the native model to "default" (Auto), not the
-    // configured model. Disable it; keep Cursor's explicit per-chat selection.
-    respond(
-        request,
-        ModelNudgeResponse {
-            nudge_date: "0".into(),
-            should_default_switch_on_new_chat: false,
-        },
-    )
-    .await
 }
 
-/// The parameterized picker has a separate new-chat promotion RPC. Its result
-/// must not replace a configured default after native conversation creation.
-pub async fn get_new_chat_nudge(
-    State(services): State<CursorServices>,
-    Extension(proxy): Extension<CursorProxy>,
+async fn encode(
+    route: &ModelRoute,
     request: Request<Body>,
+    method: &'static str,
+    message: impl Message + Serialize,
 ) -> Result<Response<Body>> {
-    if services
-        .store()
-        .cursor_model_settings()
-        .await?
-        .model_id
-        .is_empty()
-    {
-        return proxy::forward(Extension(proxy), request).await;
-    }
-    respond(request, NoNewChatNudge {}).await
-}
-
-async fn respond(request: Request<Body>, message: impl Message) -> Result<Response<Body>> {
-    to_bytes(request.into_body(), 64 * 1024)
+    let (parts, body) = request.into_parts();
+    let payload = to_bytes(body, 64 * 1024)
         .await
         .map_err(|e| Error::Protocol(e.to_string()))?;
-    let mut response = Response::new(Body::from(message.encode_to_vec()));
+    let original = message.encode_to_vec();
+    let encoded = if route.custom_rpc {
+        let native = route.services.native()?;
+        let request = native
+            .default_model_request(route.adapter.as_ref(), method, parts.uri.path(), &payload)
+            .await?;
+        let encoded: Vec<u8> = serde_json::from_value(
+            native
+                .run_model_rpc(
+                    route.adapter.as_ref(),
+                    "default-model-reply",
+                    sample(method, &message, &original, &request),
+                )
+                .await?,
+        )?;
+        validate_reply(&request.path, &encoded)?;
+        encoded
+    } else {
+        original
+    };
+    let mut response = Response::new(Body::from(encoded));
     response
         .headers_mut()
         .insert(header::CONTENT_TYPE, "application/proto".parse().unwrap());

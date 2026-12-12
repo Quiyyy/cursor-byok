@@ -93,7 +93,7 @@ jobs:
       - name: Check native installer bundle and routing tests
         run: |
           node server/native-agent/build.mjs --check
-          node --test server/native-agent/*.test.mjs
+          node --test server/native-agent/*.test.mjs server/cursor-service/*.test.mjs
 
       - uses: actions/upload-artifact@v4
         with:
@@ -132,6 +132,7 @@ jobs:
         working-directory: apps/desktop
         run: |
           chmod +x ../../target/debug/cursor-server
+          CURSOR_BYOK_TEST_SERVER=../../target/debug/cursor-server node --test ../../server/cursor-service/acceptance/activate.mjs
           npx playwright install --with-deps chromium
           npm run test:ui
 

@@ -42,7 +42,7 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 node server/native-agent/build.mjs --check
-node --test server/native-agent/*.test.mjs
+node --test server/native-agent/*.test.mjs server/cursor-service/*.test.mjs
 deno test --config server/plugins/build-in/grok-auth/deno.json server/plugins/build-in/grok-auth/
 deno test --config server/plugins/build-in/codex-auth/deno.json server/plugins/build-in/codex-auth/
 deno test --config server/plugins/build-in/chatgpt-auth/deno.json server/plugins/build-in/chatgpt-auth/
@@ -62,7 +62,41 @@ CI 包含前端类型与生产构建检查、Linux Rust 检查和测试、Window
 
 ## 检查 Cursor 更新兼容性
 
-Windows 更新管理通过官方更新接口发现候选包。检查流程在本机验证安装包签名和产品信息，解包后使用生产接管代码预检原生入口和工厂。候选状态绑定实际检查的安装包与构建。官方更新接口的安装包标识可能不同于 `product.json` 的 commit，产品构建取自解包文件。
+### 本地适配与项目默认源码
+
+用户从 **适配 → 复制 Agent 指令** 交接给编程助手，也可以选择 **打开服务源码** 手动维护。工作副本只附一份 [AGENTS.md](server/cursor-service/AGENTS.md)。先审阅改动，验证和应用都会以当前用户权限运行本地驱动。项目验收使用隔离安装和数据目录。[使用指南](./docs/GETTING_STARTED.md#适配)
+
+在工作副本运行 `node byok.cjs activate`，宿主预检并在请求结束后切换。命令等待本次 `activation.id` 对应的结果。接管关闭时只保存，命令返回 `saved`，请勿在 Agent 的调用链中自行关闭再开启接管。用 `node byok.cjs status` 核对结果。用 `node byok.cjs reference driver/patch.mjs` 获取单个默认文件，用 `node byok.cjs guide` 查询接口。底层接口说明也可读取 `GET /__byok-api__/api/harness/cursor/adapter/reference` 的 `guide`。
+
+管理端点为 `/__byok-api__/api/harness/cursor/service`。GET 查询状态，POST 接收 JSON 字符串。`"activate"` 对应上述应用流程，`"check"` 只预检，`"apply"` 仅预检和保存。`"sync"` 将默认更新合入草稿并返回 `updated` 与 `conflicts`，`"builtin"` 选用默认适配并保留工作副本。
+
+旧预览版的仅网关适配会在升级时停用并归档。若 `selected.json` 被占用或损坏，BYOK 保留原文件，启动时关闭接管，管理页和 External API 仍可用。解除占用后重试，旧网关配置需重启 BYOK 完成归档。修复损坏文件前先备份，避免丢失已保存的修改。
+
+| 变动 | 工作副本 | 项目默认源码 |
+| --- | --- | --- |
+| 安装兼容性检查、服务启停与原生选模 | `service.mjs` | [接管服务](server/cursor-service/service.mjs)、[服务协议](server/native-agent/adapter/AGENTS.md#服务协议) |
+| 模型菜单、模型 RPC、更新请求与响应、结构识别 | `cursor-adapter.mjs`、`model-picker.mjs`、`structure.mjs` | [适配接口](server/native-agent/adapter/AGENTS.md) |
+| 安装清单、原生入口、控制、搜索、路由和还原 | `driver/` 中的清单及 JS 模块 | [原生驱动](server/native-agent/README.md) |
+
+维护项目随附版本时，`server/native-agent/driver.json` 描述驱动和安装文件范围。修改默认适配、模块加载器或依赖后执行 `node server/native-agent/build.mjs`，再运行上面的检查。生成的 `vendor.bundle.mjs` 包含驱动依赖和内置适配，`quickjs.bundle.mjs` 提供服务与驱动共用的模块加载器。服务运行器和驱动模块随二进制文件以源码提供。依赖许可见[第三方说明](./docs/THIRD_PARTY.md#cursor-原生运行时与入口安装器)。
+
+### Agent 自动应用回归
+
+在仓库根目录运行 `cargo build --locked -p cursor-server --bin cursor-server`，将 `CURSOR_BYOK_TEST_SERVER` 设为产出的服务端可执行文件路径，再运行 `node --test server/cursor-service/acceptance/activate.mjs`。测试使用临时驱动模拟安装预检，覆盖预检失败、关闭时仅保存和恢复默认时保留草稿。无需安装 Cursor。
+
+### 原生接管回归
+
+在 Windows 仓库根目录运行以下命令，传入未修改的 Cursor 安装副本中的 `resources/app`。
+
+```powershell
+node server/cursor-service/acceptance/native.mjs D:/fixtures/Cursor/resources/app
+```
+
+脚本在临时目录复制需要的文件，启动隔离的 Rust 测试宿主，修改工作副本中的驱动与模型 RPC，在流式请求期间执行 `node byok.cjs activate`。检查原请求完成后才切换，随后模拟目录生成失败，回滚后使用本机 Cursor Runtime 和回环提供商验证选模、两轮对话及历史保留，最后停用接管并逐项比对原始文件。该测试不涉及 IDE 窗口、系统证书或真实账号。
+
+### Windows 版本管理
+
+Windows 更新管理使用已保存、下次启用的适配快照查询候选版本，运行中的进程保持原版本。由 `cursor-adapter.mjs` 中的 `updateRequest` 构造官方查询、`readUpdate` 解析响应。宿主验证更新来源、安装包签名和产品信息，在解包副本上检查接管包兼容性、选模与原生驱动。候选状态绑定实际检查的安装包、构建和适配版本。官方更新接口的安装包标识可能不同于 `product.json` 的 commit，产品构建取自解包文件。
 
 需要判断模型、原生工具、Stop 或 Steer 的实际行为时，使用隔离安装和用户目录运行对应场景，并在[维护状态](./docs/MAINTENANCE_STATUS.md)中记录编辑器构建、实际 Harness 和验收范围。
 

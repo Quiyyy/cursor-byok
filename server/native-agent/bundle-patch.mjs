@@ -1,5 +1,4 @@
-import {parse} from '../../apps/desktop/node_modules/@babel/parser/lib/index.js';
-import tm from '../../apps/desktop/node_modules/@babel/traverse/lib/index.js';
+import {parse, traverseModule as tm} from './vendor.bundle.mjs';
 
 const traverse = tm.default ?? tm;
 

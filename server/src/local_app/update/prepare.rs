@@ -1,4 +1,5 @@
 //! Downloads and checks an update without changing the installed Cursor.
+use super::super::NativeAgent;
 use super::*;
 
 pub(super) enum PreflightError {
@@ -68,17 +69,24 @@ where
 impl CursorHarness {
     pub(super) async fn prepare_cursor_update(&self, cancel: CancellationToken) -> Result<()> {
         let runtime = &self.inner.update;
-        let current = package::Product::read(self.inner.native.app_path())?;
-        let release = tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),r=package::latest(&self.inner.store,&current)=>r?};
+        // Updates use the next start's snapshot. A live session keeps its
+        // current adapter and process throughout preparation.
+        let native = self.inner.native.staged()?;
+        let current = package::Product::read(native.app_path())?;
+        let release = tokio::select! {
+            _ = cancel.cancelled() => return Err(Error::Cancelled),
+            r = package::latest(&self.inner.store, &current, &native) => r?,
+        };
         let Some(release) = release else {
             runtime.phase(Phase::UpToDate);
             return Ok(());
         };
-        self.prepare_release(release, cancel).await
+        self.prepare_release(&native, release, cancel).await
     }
 
     pub(super) async fn prepare_release(
         &self,
+        native: &NativeAgent,
         release: package::Release,
         cancel: CancellationToken,
     ) -> Result<()> {
@@ -92,7 +100,7 @@ impl CursorHarness {
                 if prepared.validate().is_ok()
                     && prepared.release.version == release.version
                     && prepared.release.url == release.url
-                    && prepared.patch_revision == NativeAgent::patch_revision()
+                    && prepared.patch_revision == native.patch_revision()
                     && prepared.check.capabilities.is_some()
                     && package::checksum(&installer).is_ok_and(|hash| hash == prepared.sha256)
                 {
@@ -128,14 +136,14 @@ impl CursorHarness {
             &installer,
             reused_sha256,
             || self.download_and_verify_installer(&release, &installer, &cancel),
-            || self.preflight_signed_package_checked(&installer, &release, cancel.clone()),
+            || self.preflight_signed_package_checked(native, &installer, &release, cancel.clone()),
         )
         .await?;
         let prepared = Prepared {
             release,
             sha256,
             check,
-            patch_revision: NativeAgent::patch_revision(),
+            patch_revision: native.patch_revision(),
         };
         prepared.validate()?;
         if cancel.is_cancelled() {
@@ -183,17 +191,19 @@ impl CursorHarness {
 
     pub(super) async fn preflight_signed_package(
         &self,
+        native: &NativeAgent,
         installer: &Path,
         release: &package::Release,
         cancel: CancellationToken,
     ) -> Result<NativeCheck> {
-        self.preflight_signed_package_checked(installer, release, cancel)
+        self.preflight_signed_package_checked(native, installer, release, cancel)
             .await
             .map_err(PreflightError::into_error)
     }
 
     async fn preflight_signed_package_checked(
         &self,
+        native: &NativeAgent,
         installer: &Path,
         release: &package::Release,
         cancel: CancellationToken,
@@ -222,7 +232,10 @@ impl CursorHarness {
         runtime.phase(Phase::Validating);
         let check = tokio::select! {
             _ = cancel.cancelled() => return Err(PreflightError::Other(Error::Cancelled)),
-            result = self.inner.native.check_candidate(&app) => result.map_err(|error| {
+            result = async {
+                let catalog = self.service().check_update_package(&app).await?;
+                native.check_candidate_with_catalog(&app, Some(catalog)).await
+            } => result.map_err(|error| {
                 Error::Config(format!("Cursor {} native compatibility preflight failed: {error}", product.version))
             })?,
         };

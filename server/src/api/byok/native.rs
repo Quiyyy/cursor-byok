@@ -23,19 +23,17 @@ pub fn router(
     forwarder: NativeForwarder,
     agent: NativeAgent,
 ) -> Router {
-    Router::new()
-        .route("/__byok-native__/models/{id}", get(resolve))
-        .route("/__byok-native__/models/{id}/v1/models", get(metadata))
+    let routes = Router::new()
         .route(
-            "/__byok-native__/models/{id}/v1/chat/completions",
-            post(chat),
+            "/models/{id}/exchange",
+            post(exchange).layer(DefaultBodyLimit::max(64 * 1024)),
         )
-        .route("/__byok-native__/models/{id}/v1/responses", post(responses))
-        .route("/__byok-native__/models/{id}/v1/messages", post(messages))
-        .route(
-            "/__byok-native__/models/{id}/v1/images/generations",
-            post(images),
-        )
+        .route("/models/{id}", get(resolve))
+        .route("/models/{id}/v1/models", get(metadata))
+        .route("/models/{id}/v1/chat/completions", post(chat))
+        .route("/models/{id}/v1/responses", post(responses))
+        .route("/models/{id}/v1/messages", post(messages))
+        .route("/models/{id}/v1/images/generations", post(images))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(ApiState {
             store,
@@ -43,14 +41,65 @@ pub fn router(
             provider,
             native: Some(forwarder),
             agent: Some(agent),
-        })
+        });
+    // Unrecognized native requests and their credentials must stay off the Cursor proxy.
+    Router::new().nest_service("/__byok-native__", routes)
 }
 
-async fn lookup(state: &ApiState, id: &str) -> Result<(ListedModel, Value)> {
+pub(crate) fn validate_selection(reply: Value, id: &str) -> Result<()> {
+    if reply != json!({"select":id}) {
+        return Err(Error::Protocol(
+            "Native model selection must return the requested model id".into(),
+        ));
+    }
+    Ok(())
+}
+
+async fn exchange(
+    State(state): State<ApiState>,
+    Path(id): Path<String>,
+    axum::Extension(harness): axum::Extension<crate::local_app::CursorHarness>,
+    headers: HeaderMap,
+    Json(message): Json<Value>,
+) -> Response {
+    if let Err(e) = authorized(&state, &headers).await {
+        return *e;
+    }
+    match exchange_model_message(&state, &harness, &id, message).await {
+        Ok(body) => Json(body).into_response(),
+        Err(e) => api_error(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+async fn exchange_model_message(
+    state: &ApiState,
+    harness: &crate::local_app::CursorHarness,
+    id: &str,
+    message: Value,
+) -> Result<Value> {
+    let configured = configured_model(state, id).await?;
+    let model = json!({
+        "id":id, "modelId":configured.model_id, "displayName":configured.display_name,
+        "contextWindowTokens":configured.context, "reasoningEfforts":configured.reasoning_efforts,
+        "supportsFast":configured.supports_fast, "serviceTiers":configured.service_tiers,
+    });
+    let reply = harness.model_exchange(message, json!([model])).await?;
+    validate_selection(reply, id)?;
+    Ok(json!({"model":model}))
+}
+
+async fn configured_model(
+    state: &ApiState,
+    id: &str,
+) -> Result<crate::configured_models::ConfiguredModel> {
     let internal = id
         .strip_prefix("byok:")
         .ok_or_else(|| Error::Protocol("expected a BYOK model identifier".into()))?;
-    let model = crate::configured_models::resolve(&state.store, &state.plugins, internal).await?;
+    crate::configured_models::resolve(&state.store, &state.plugins, internal).await
+}
+
+async fn lookup(state: &ApiState, id: &str) -> Result<(ListedModel, Value)> {
+    let model = configured_model(state, id).await?;
     let apis = match model.protocol {
         crate::model::ProviderType::Anthropic => vec!["anthropic_messages"],
         crate::model::ProviderType::OpenAiResponses => vec!["openai_responses"],
@@ -88,7 +137,7 @@ async fn lookup(state: &ApiState, id: &str) -> Result<(ListedModel, Value)> {
     Ok((
         ListedModel {
             public_id: model_id,
-            internal_id: internal.into(),
+            internal_id: model.id,
             display_name: name,
         },
         metadata,
@@ -103,20 +152,30 @@ async fn resolve(
         return *e;
     }
     match lookup(&state, &id).await {
-        Ok((model, metadata)) => Json(json!({"modelId":model.public_id,"contextWindowTokens":metadata.pointer("/capabilities/context_length"),"reasoningEfforts":metadata.pointer("/capabilities/reasoning_effort"),"supportsFast":metadata.pointer("/capabilities/supports_fast"),"serviceTiers":metadata.pointer("/capabilities/service_tiers")})).into_response(),
+        Ok((model, metadata)) => {
+            Json(json!({"modelId":model.public_id,"contextWindowTokens":metadata.pointer("/capabilities/context_length"),"reasoningEfforts":metadata.pointer("/capabilities/reasoning_effort"),"supportsFast":metadata.pointer("/capabilities/supports_fast"),"serviceTiers":metadata.pointer("/capabilities/service_tiers")})).into_response()
+        }
         Err(e) => api_error(StatusCode::NOT_FOUND, e),
     }
 }
 async fn metadata(
     State(state): State<ApiState>,
     Path(id): Path<String>,
+    harness: Option<axum::Extension<crate::local_app::CursorHarness>>,
     headers: HeaderMap,
 ) -> Response {
     if let Err(e) = authorized(&state, &headers).await {
         return *e;
     }
     match lookup(&state, &id).await {
-        Ok((_, metadata)) => Json(json!({"object":"list","data":[metadata]})).into_response(),
+        Ok((_, metadata)) => match harness {
+            Some(axum::Extension(harness)) => match harness.native_provider_catalog(metadata).await
+            {
+                Ok(catalog) => Json(catalog).into_response(),
+                Err(e) => api_error(StatusCode::SERVICE_UNAVAILABLE, e),
+            },
+            None => Json(json!({"object":"list","data":[metadata]})).into_response(),
+        },
         Err(e) => api_error(StatusCode::NOT_FOUND, e),
     }
 }
@@ -316,6 +375,19 @@ async fn images(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exchange_must_confirm_the_scoped_model() {
+        let id = "byok:plugin:a/b?c";
+        validate_selection(json!({"select":id}), id).unwrap();
+        assert!(validate_selection(json!({"select":"byok:another"}), id).is_err());
+        assert!(validate_selection(
+            json!({"select":id, "basePath":"https://example.invalid/"}),
+            id
+        )
+        .is_err());
+    }
+
     #[test]
     fn fast_selection_requires_support_and_preserves_explicit_tiers() {
         let mut headers = HeaderMap::new();

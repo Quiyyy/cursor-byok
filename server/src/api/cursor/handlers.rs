@@ -1,8 +1,9 @@
 //! Implements Cursor HTTP endpoints outside the Agent Run stream.
 use axum::{
     body::Body,
-    extract::{DefaultBodyLimit, Extension},
-    http::{header, HeaderValue, Response, StatusCode},
+    extract::{DefaultBodyLimit, Extension, Request, State},
+    http::{header, HeaderValue, Method, Response, StatusCode},
+    middleware::{from_fn_with_state, Next},
     routing::{get, post},
     Router,
 };
@@ -11,12 +12,13 @@ use tower_http::decompression::RequestDecompressionLayer;
 use crate::{
     api::cursor::proxy::{self, CursorProxy},
     cursor::{
+        model_rpc::ModelRpc,
         protocol::{connect, proto::aiserver::v1 as ai},
-        services::CursorServices,
         services::{
             account, commit_message, compatibility, default_model,
             entitlement::FreeEntitlementCache, model_catalog, tab,
         },
+        services::{CursorServices, ModelRoute},
     },
     Result,
 };
@@ -28,20 +30,14 @@ pub fn router(registry: CursorServices, clients: crate::network::NetworkClients)
 
 fn router_with_proxy(registry: CursorServices, proxy: CursorProxy) -> Router {
     let free_entitlements = FreeEntitlementCache::default();
+    // Resolve model aliases per request. Only matched POSTs enter decompression.
+    // The fixed management, account and editor routes always take precedence.
+    let models = Router::new()
+        .fallback(dispatch_model)
+        .layer(RequestDecompressionLayer::new())
+        .layer(from_fn_with_state(registry.clone(), route_model_or_forward));
     Router::new()
         .route("/__byok-api__/healthz", get(health))
-        .route(
-            "/aiserver.v1.AiService/GetDefaultModel",
-            post(default_model::get_default_model),
-        )
-        .route(
-            "/aiserver.v1.AiService/GetDefaultModelNudgeData",
-            post(default_model::get_model_nudge),
-        )
-        .route(
-            "/agent.v1.AgentService/GetNewChatNudgeParameterizedModelPicker",
-            post(default_model::get_new_chat_nudge),
-        )
         .route(
             "/aiserver.v1.AiService/AvailableDocs",
             post(compatibility::available_docs),
@@ -57,18 +53,6 @@ fn router_with_proxy(registry: CursorServices, proxy: CursorProxy) -> Router {
         .route(
             "/agent.v1.AgentService/UpdateConversationMetadata",
             post(compatibility::update_conversation_metadata),
-        )
-        .route(
-            "/aiserver.v1.AiService/AvailableModels",
-            post(model_catalog::available_models),
-        )
-        .route(
-            "/agent.v1.AgentService/GetUsableModels",
-            post(model_catalog::usable_models),
-        )
-        .route(
-            "/aiserver.v1.AiService/GetUsableModels",
-            post(model_catalog::usable_models),
         )
         .route(
             "/aiserver.v1.AiService/WriteGitCommitMessage",
@@ -108,11 +92,40 @@ fn router_with_proxy(registry: CursorServices, proxy: CursorProxy) -> Router {
         .merge(tab::router())
         .route_layer(DefaultBodyLimit::disable())
         .route_layer(RequestDecompressionLayer::new())
-        .fallback(proxy::forward)
+        .fallback_service(models)
         .method_not_allowed_fallback(proxy::forward)
         .layer(Extension(proxy))
         .layer(Extension(free_entitlements))
         .with_state(registry)
+}
+
+async fn route_model_or_forward(
+    State(services): State<CursorServices>,
+    upstream: Extension<CursorProxy>,
+    mut request: Request,
+    next: Next,
+) -> Result<Response<Body>> {
+    if request.method() == Method::POST {
+        if let Some(route) = ModelRoute::resolve(services, request.uri().path()) {
+            request.extensions_mut().insert(route);
+            return Ok(next.run(request).await);
+        }
+    }
+    proxy::forward(upstream, request).await
+}
+
+async fn dispatch_model(
+    Extension(route): Extension<ModelRoute>,
+    Extension(proxy): Extension<CursorProxy>,
+    request: Request,
+) -> Result<Response<Body>> {
+    match route.method {
+        ModelRpc::ModelQuery => model_catalog::query(route, request).await,
+        ModelRpc::AvailableModels | ModelRpc::GetUsableModels => {
+            model_catalog::respond(route, proxy, request).await
+        }
+        _ => default_model::respond(route, proxy, request).await,
+    }
 }
 
 async fn health() -> StatusCode {

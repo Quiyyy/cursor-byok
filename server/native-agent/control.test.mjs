@@ -51,7 +51,7 @@ async function fixture(t,handle) {
   t.after(()=>{server.closeAllConnections();server.close();fs.rmSync(directory,{recursive:true,force:true})});
   return {baseUrl,run:require(path.join(directory,'route.cjs')).run};
 }
-function metadata(res) {res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({modelId:'fixture-model'}))}
+function metadata(res) {res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({model:{id:'byok:fixture',modelId:'fixture-model'}}))}
 function setup(f,execute,runId='run-a') {
   const parent=context(),manager=actions(),updates=[],controls=[];
   const turn={ctx:parent.ctx,modelDetails:{modelId:'byok:fixture',clone(){return {modelId:this.modelId}}},runOptions:{generationUUID:runId,conversationId:'chat'},conversationActionManager:manager,interactionListener:{sendUpdate:async(_,update)=>updates.push(update)}};

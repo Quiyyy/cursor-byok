@@ -209,6 +209,14 @@ export function installDemoApi() {
     if (path === "/llm-calls") return json(calls);
     if (path.startsWith("/llm-calls/")) return json(createCallDetail(path.slice("/llm-calls/".length)));
     if (path === "/harness/cursor/status") return json(harnessStatus);
+    if (path === "/harness/cursor/service" && method === "GET") return json({
+      customized: false, hasWorkspace: false, workspace: "",
+      pendingActivation: false, recoveryPending: false, pid: null,
+    });
+    if (method === "POST" && (path === "/desktop/open-cursor-service"
+      || path === "/harness/cursor/service/workspace" || path === "/harness/cursor/service")) {
+      return json({ message: t("请在桌面应用中编辑和管理 Cursor 适配源码。") }, 501);
+    }
     if (path === "/cursor-update") return json({
       supported:false, unsupported_kind:"platform", unsupported_reason:null, enabled:false, current_version:null, current_commit:null,
       phase:"idle", busy:false,

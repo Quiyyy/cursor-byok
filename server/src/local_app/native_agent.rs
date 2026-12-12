@@ -9,11 +9,13 @@ use std::{
 };
 use tokio::sync::Mutex;
 
-const INSTALLER: &str = include_str!("../../native-agent/install.bundle.mjs");
-const BRIDGE: &str = include_str!("../../native-agent/route.cjs");
-const SEARCH: &str = include_str!("../../native-agent/search.cjs");
-const NOTICES: &str = include_str!("../../native-agent/THIRD_PARTY_LICENSES.txt");
+mod adapter;
+pub(super) mod driver;
+use super::cursor_service::{Selection, Sources};
+
+use parking_lot::RwLock;
 const WINDOWS_NODE_HELPER: &str = "resources/helpers/node.exe";
+#[cfg(test)]
 const FILES: [&str; 4] = [
     "extensions/cursor-agent-host/dist/main.js",
     "extensions/cursor-local-agent-runtime/dist/main.js",
@@ -28,6 +30,7 @@ pub struct NativeCapabilities {
     pub web_search: bool,
 }
 struct InstalledNative {
+    driver_profile: Option<serde_json::Value>,
     check: ActiveFiles,
     observation: Option<(Fingerprint, bool)>,
     catalog: Option<CachedCatalog>,
@@ -98,15 +101,15 @@ impl InstalledNative {
         valid
     }
 }
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct NativeCatalog {
-    pub available: Vec<Vec<u8>>,
-    pub usable: Vec<Vec<u8>>,
+    pub available: bytes::Bytes,
+    pub usable: bytes::Bytes,
 }
 #[derive(serde::Deserialize)]
 struct EncodedCatalog {
-    available: Vec<String>,
-    usable: Vec<String>,
+    available: String,
+    usable: String,
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct NativeCheck {
@@ -148,32 +151,122 @@ struct CachedCatalog {
 pub struct NativeAgent {
     inner: Arc<Inner>,
 }
+struct Installation {
+    app: PathBuf,
+    records: PathBuf,
+}
+
 struct Inner {
     app: PathBuf,
     directory: PathBuf,
     key: String,
+
+    adapter: RwLock<LoadedAdapter>,
     installed: Mutex<Option<InstalledNative>>,
 }
+#[derive(Default)]
+struct LoadedAdapter {
+    source: Option<Arc<Selection>>,
+    driver: driver::Choice,
+}
+
+impl LoadedAdapter {
+    fn new(source: Option<Selection>) -> Self {
+        Self {
+            driver: driver::Choice::new(source.as_ref().and_then(|s| s.driver.clone())),
+            source: source.map(Arc::new),
+        }
+    }
+}
+
 impl NativeAgent {
+    fn snapshot(&self) -> Option<Arc<Selection>> {
+        self.inner.adapter.read().source.clone()
+    }
+    pub(super) fn reload_adapter(&self) -> Result<()> {
+        self.set_adapter(Selection::load(&self.service_directory())?);
+        Ok(())
+    }
+    pub(super) fn set_adapter(&self, source: Option<Selection>) {
+        *self.inner.adapter.write() = LoadedAdapter::new(source);
+    }
+    pub(super) fn staged(&self) -> Result<Self> {
+        Ok(self.for_activation(Selection::load(&self.service_directory())?))
+    }
+
+    pub(super) fn service_directory(&self) -> PathBuf {
+        self.inner.directory.join("service")
+    }
+    pub(super) fn node_executable(app: &Path) -> PathBuf {
+        if cfg!(windows) {
+            app.join(WINDOWS_NODE_HELPER)
+        } else {
+            cursor_executable(app)
+        }
+    }
     pub(crate) fn app_path(&self) -> &Path {
         &self.inner.app
     }
-    pub(crate) fn patch_revision() -> String {
+    pub(crate) fn patch_revision(&self) -> String {
         let mut hash = Sha256::new();
-        for source in [INSTALLER, BRIDGE, SEARCH] {
-            hash.update(source);
+        let adapter = self.inner.adapter.read();
+        hash.update(
+            adapter
+                .driver
+                .id
+                .as_ref()
+                .map(|v| v.sha256.clone())
+                .unwrap_or_else(|| driver::Driver::bundled().id.clone()),
+        );
+        hash.update(include_bytes!("../../cursor-service/service.mjs"));
+        hash.update(include_bytes!("../../cursor-service/runtime.mjs"));
+        hash.update(super::QUICKJS);
+        if let Some(source) = &adapter.source {
+            for (name, contents) in &source.sources {
+                for value in [name, contents] {
+                    hash.update((value.len() as u64).to_le_bytes());
+                    hash.update(value.as_bytes());
+                }
+            }
         }
         hex::encode(hash.finalize())
     }
+    #[cfg(test)]
     pub(crate) fn in_directory(app: PathBuf, directory: PathBuf) -> Self {
+        Self::with_adapter(app, directory, None, uuid::Uuid::new_v4().to_string())
+    }
+    fn with_adapter(
+        app: PathBuf,
+        directory: PathBuf,
+        adapter_source: Option<Selection>,
+        key: String,
+    ) -> Self {
         Self {
             inner: Arc::new(Inner {
+                adapter: RwLock::new(LoadedAdapter::new(adapter_source)),
                 app,
                 directory,
-                key: uuid::Uuid::new_v4().to_string(),
+                key,
+
                 installed: Mutex::new(None),
             }),
         }
+    }
+    // Materialize the candidate separately. The listener and its gateway key
+    // belong to the desktop session, so existing clients can continue using both.
+    pub(super) fn for_activation(&self, source: Option<Selection>) -> Self {
+        Self::with_adapter(
+            self.inner.app.clone(),
+            self.inner.directory.clone(),
+            source,
+            self.inner.key.clone(),
+        )
+    }
+    pub(super) async fn adopt(&self, candidate: &Self) {
+        let installed = candidate.inner.installed.lock().await.take();
+        let mut current = self.inner.installed.lock().await;
+        *self.inner.adapter.write() = std::mem::take(&mut *candidate.inner.adapter.write());
+        *current = installed;
     }
     pub(crate) async fn invalidate(&self) {
         *self.inner.installed.lock().await = None;
@@ -182,31 +275,51 @@ impl NativeAgent {
         self.invalidate().await;
         self.write_connection(false, None)
     }
+    #[cfg(test)]
     pub(crate) async fn check_candidate(&self, app: &Path) -> Result<NativeCheck> {
+        self.check_candidate_with_catalog(app, None).await
+    }
+    pub(super) async fn check_candidate_with_catalog(
+        &self,
+        app: &Path,
+        catalog: Option<serde_json::Value>,
+    ) -> Result<NativeCheck> {
+        let input = catalog
+            .map(|value| serde_json::to_vec(&json!({"providerCatalog":value})))
+            .transpose()?;
         Ok(serde_json::from_value(
-            self.run_at("check", None, app).await?,
+            self.run_at("check", input.as_deref(), app).await?,
         )?)
     }
+    pub(super) async fn update_request(&self, version: &str) -> Result<serde_json::Value> {
+        self.run(
+            "update-request",
+            Some(&serde_json::to_vec(&json!({"version":version}))?),
+        )
+        .await
+    }
     pub(crate) fn verify_originals(&self, checked: &NativeCheck) -> Result<()> {
+        let driver = self.active_driver()?;
         let names: std::collections::BTreeSet<_> =
             checked.files.iter().map(|f| f.file.as_str()).collect();
-        if names.len() != checked.files.len() || !FILES.iter().all(|name| names.contains(name)) {
+        if names.len() != checked.files.len()
+            || !driver
+                .manifest
+                .required_files
+                .values()
+                .all(|name| names.contains(name.as_str()))
+        {
             return Err(Error::Config("incomplete Cursor package preflight".into()));
         }
+        let root = self.inner.app.canonicalize()?;
         for entry in &checked.files {
-            let chunk = entry
-                .file
-                .strip_prefix("extensions/cursor-agent-host/dist/")
-                .and_then(|file| file.strip_suffix(".js"))
-                .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()));
-            if !FILES.contains(&entry.file.as_str()) && !chunk {
+            if !driver.manifest.permits(&entry.file) {
                 return Err(Error::Config(
                     "unexpected file in Cursor package preflight".into(),
                 ));
             }
-            let actual = hex::encode(Sha256::digest(std::fs::read(
-                self.inner.app.join(&entry.file),
-            )?));
+            let path = Self::installation_path(&root, Path::new(&entry.file))?;
+            let actual = hex::encode(Sha256::digest(std::fs::read(path)?));
             if actual != entry.sha256 {
                 return Err(Error::Config(format!(
                     "installed Cursor differs from the checked package: {}",
@@ -222,7 +335,7 @@ impl NativeAgent {
     }
     pub(crate) async fn verify_catalog(&self) -> Result<()> {
         let models = self.picker_models(json!([{"id":"gpt-5.4","cursorId":"byok:check","source":"BYOK check","displayName":"BYOK check","contextLength":200000}])).await?;
-        if models.available.len() != 1 || models.usable.len() != 1 {
+        if models.available.is_empty() || models.usable.is_empty() {
             return Err(Error::Config(
                 "native Cursor catalog validation failed".into(),
             ));
@@ -245,16 +358,24 @@ impl NativeAgent {
                 app: root.join("unused-cursor"),
                 directory: root.join("native"),
                 key: "native-test-key".into(),
+
+                adapter: Default::default(),
                 installed: Mutex::new(None),
             }),
         }
     }
 
     pub fn managed() -> Result<Self> {
-        let app = installed_app_path()?;
-        Ok(Self::in_directory(
-            app,
+        let native = Self::unloaded()?;
+        native.reload_adapter()?;
+        Ok(native)
+    }
+    pub(super) fn unloaded() -> Result<Self> {
+        Ok(Self::with_adapter(
+            installed_app_path()?,
             crate::config::managed_data_dir()?.join("native-agent"),
+            None,
+            uuid::Uuid::new_v4().to_string(),
         ))
     }
     pub(crate) fn authorized(&self, key: &str) -> bool {
@@ -282,17 +403,13 @@ impl NativeAgent {
                 return Ok(previous.models.clone());
             }
         }
-        let value = self.run("catalog", Some(input.as_bytes())).await?;
+        let value = self.run("catalog-replies", Some(input.as_bytes())).await?;
         let encoded: EncodedCatalog = serde_json::from_value(value)?;
-        let decode = |encoded: Vec<String>| {
-            encoded
-                .into_iter()
-                .map(|v| {
-                    base64::engine::general_purpose::STANDARD
-                        .decode(v)
-                        .map_err(|e| Error::Protocol(format!("invalid native catalog: {e}")))
-                })
-                .collect::<Result<Vec<_>>>()
+        let decode = |encoded: String| {
+            base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .map(bytes::Bytes::from)
+                .map_err(|e| Error::Protocol(format!("invalid native catalog: {e}")))
         };
         let models = NativeCatalog {
             available: decode(encoded.available)?,
@@ -304,23 +421,45 @@ impl NativeAgent {
         });
         Ok(models)
     }
+    fn installation_path(root: &Path, relative: &Path) -> Result<PathBuf> {
+        let path = root.join(relative).canonicalize()?;
+        if !path.starts_with(root) {
+            return Err(Error::Config(
+                "Driver inventory escapes Cursor installation".into(),
+            ));
+        }
+        Ok(path)
+    }
+    pub(super) fn active_driver(&self) -> Result<Arc<driver::Driver>> {
+        self.inner.adapter.read().driver.get(&self.inner.directory)
+    }
+    pub(super) fn driver_data(&self) -> &Path {
+        &self.inner.directory
+    }
     fn fingerprint(&self) -> Result<Fingerprint> {
-        let mut files: Vec<PathBuf> = FILES.iter().map(PathBuf::from).collect();
-        let host = PathBuf::from("extensions/cursor-agent-host/dist");
-        for entry in std::fs::read_dir(self.inner.app.join(&host))? {
-            let name = entry?.file_name();
-            if name.to_str().is_some_and(|name| {
-                name.strip_suffix(".js")
-                    .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
-            }) {
-                files.push(host.join(name));
+        let driver = self.active_driver()?;
+        let root = self.inner.app.canonicalize()?;
+        let mut files: Vec<PathBuf> = driver
+            .manifest
+            .required_files
+            .values()
+            .map(PathBuf::from)
+            .collect();
+        for directory in &driver.manifest.numbered_chunks {
+            let host = PathBuf::from(directory);
+            for entry in std::fs::read_dir(Self::installation_path(&root, &host)?)? {
+                let name = entry?.file_name();
+                if name.to_str().is_some_and(driver::numbered) {
+                    files.push(host.join(name));
+                }
             }
         }
         files.sort();
+        files.dedup();
         files
             .into_iter()
             .map(|file| {
-                let m = std::fs::metadata(self.inner.app.join(&file))?;
+                let m = std::fs::metadata(Self::installation_path(&root, &file)?)?;
                 Ok((file, m.modified()?, m.len()))
             })
             .collect()
@@ -350,13 +489,28 @@ impl NativeAgent {
 
     pub async fn enable(&self, address: std::net::SocketAddr) -> Result<bool> {
         let mut installed = self.inner.installed.lock().await;
-        self.write_connection(true, Some(address))?;
         if let Some(previous) = installed.as_mut() {
             if self.check_current(previous).await {
+                self.write_driver_connection(
+                    true,
+                    Some(address),
+                    previous.driver_profile.as_ref(),
+                )?;
                 return Ok(false);
             }
         }
         let result = async {
+            let driver = self.active_driver()?;
+            if self.has_restore_record()? {
+                let owner = self.install_owner()?;
+                if owner.as_ref().map(|o| o.sha256.as_str()) != Some(driver.id.as_str()) {
+                    self.restore_installation().await?;
+                }
+            }
+            super::cursor_service::atomic_file(
+                &self.installation()?.records.join("driver-owner.json"),
+                &serde_json::to_vec(&driver.identity())?,
+            )?;
             let result = self.run("install", None).await?;
             let check: ActiveFiles = serde_json::from_value(result["activeCheck"].clone())?;
             let fingerprint = self.fingerprint()?;
@@ -366,7 +520,10 @@ impl NativeAgent {
                     "Cursor changed during native installation; retry takeover".into(),
                 ));
             }
+            let driver_profile = result.get("bridgeProfile").cloned();
+            self.write_driver_connection(true, Some(address), driver_profile.as_ref())?;
             *installed = Some(InstalledNative {
+                driver_profile,
                 observation: Some((fingerprint, true)),
                 check,
                 catalog: None,
@@ -386,23 +543,113 @@ impl NativeAgent {
     pub async fn disable(&self) -> Result<()> {
         let mut installed = self.inner.installed.lock().await;
         self.write_connection(false, None)?;
-        if self.inner.directory.join("installations").exists() && self.inner.app.exists() {
-            self.run("restore", None).await?;
+        if self.has_restore_record()? {
+            self.restore_installation().await?;
         }
         *installed = None;
         Ok(())
     }
+    // Pass this exact spelling to Node: fs.realpathSync preserves the spelling
+    // supplied by the caller on Windows, while canonicalize uses the disk case.
+    fn installation(&self) -> Result<Installation> {
+        let app = self.inner.app.canonicalize()?;
+        #[cfg(windows)]
+        let app = {
+            let path = app.to_string_lossy();
+            if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+                PathBuf::from(format!(r"\\{unc}"))
+            } else {
+                PathBuf::from(path.trim_start_matches(r"\\?\"))
+            }
+        };
+        let records = |path: &Path| {
+            let id = hex::encode(Sha256::digest(path.to_string_lossy().as_bytes()));
+            self.inner.directory.join("installations").join(id)
+        };
+        let dir = records(&app);
+        #[cfg(windows)]
+        {
+            // Finish restoring backups created by the previous JS installer.
+            let supplied = std::path::absolute(&self.inner.app)?;
+            if supplied != app && !dir.join("manifest.json").try_exists()? {
+                let old = records(&supplied);
+                if old.join("manifest.json").try_exists()? {
+                    return Ok(Installation {
+                        app: supplied,
+                        records: old,
+                    });
+                }
+            }
+        }
+        Ok(Installation { app, records: dir })
+    }
+    pub(super) fn has_restore_record(&self) -> Result<bool> {
+        if !self.inner.directory.join("installations").is_dir() || !self.inner.app.exists() {
+            return Ok(false);
+        }
+        Ok(self
+            .installation()?
+            .records
+            .join("manifest.json")
+            .try_exists()?)
+    }
+    fn install_owner(&self) -> Result<Option<driver::ReleaseRef>> {
+        match std::fs::read(self.installation()?.records.join("driver-owner.json")) {
+            Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+    async fn restore_installation(&self) -> Result<()> {
+        // Restore is ABI 1's stable backup operation. Use the installation's
+        // verified owner when available, including after a desktop restart.
+        let seed = driver::Driver::bundled();
+        let owner = match self.install_owner() {
+            Ok(Some(old)) if old.sha256 != seed.id => {
+                driver::Driver::cached(&self.inner.directory, &old.sha256).unwrap_or_else(|e| {
+                    tracing::warn!(%e,"using bundled ABI 1 backup reader");
+                    seed
+                })
+            }
+            Ok(_) => seed,
+            Err(e) => {
+                tracing::warn!(%e,"using bundled ABI 1 backup reader");
+                seed
+            }
+        };
+        let directory = self.installation()?.records;
+        self.run_with_driver("restore", None, self.app_path(), None, &owner)
+            .await?;
+        if directory.join("manifest.json").try_exists()? {
+            return Err(Error::Config(
+                "The native driver did not complete Cursor restoration".into(),
+            ));
+        }
+        match std::fs::remove_file(directory.join("driver-owner.json")) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
     fn write_connection(&self, enabled: bool, address: Option<std::net::SocketAddr>) -> Result<()> {
+        self.write_driver_connection(enabled, address, None)
+    }
+    fn write_driver_connection(
+        &self,
+        enabled: bool,
+        address: Option<std::net::SocketAddr>,
+        profile: Option<&serde_json::Value>,
+    ) -> Result<()> {
         std::fs::create_dir_all(&self.inner.directory)?;
         let file = self.inner.directory.join("connection.json");
-        let temporary = self.inner.directory.join("connection.tmp");
-        std::fs::write(
-            &temporary,
-            serde_json::to_vec(
-                &json!({"enabled":enabled,"baseUrl":address.map(|a|format!("http://{a}/__byok-native__")),"apiKey":self.inner.key}),
-            )?,
+        // A cooperative client reads this descriptor from the user's private
+        // data directory. NamedTempFile uses owner-only permissions on Unix.
+        let mut temporary = tempfile::NamedTempFile::new_in(&self.inner.directory)?;
+        serde_json::to_writer(
+            temporary.as_file_mut(),
+            &json!({"enabled":enabled,"baseUrl":address.map(|a|format!("http://{a}/__byok-native__")),"apiKey":self.inner.key,"driverProfile":profile}),
         )?;
-        std::fs::rename(temporary, file)?;
+        temporary.persist(file).map_err(|e| e.error)?;
         Ok(())
     }
     async fn run(&self, mode: &str, input: Option<&[u8]>) -> Result<serde_json::Value> {
@@ -414,39 +661,74 @@ impl NativeAgent {
         input: Option<&[u8]>,
         app: &Path,
     ) -> Result<serde_json::Value> {
-        let script = self.inner.directory.join("install.mjs");
-        let assets = [
-            ("install.mjs", INSTALLER),
-            ("route.cjs", BRIDGE),
-            ("search.cjs", SEARCH),
-        ];
-        if matches!(mode, "recheck" | "verify-active") {
-            // A status query may verify the existing installation, but must never repair it.
-            for (name, expected) in assets {
-                if std::fs::read(self.inner.directory.join(name))? != expected.as_bytes() {
-                    return Err(Error::Config(format!(
-                        "Cursor BYOK integration file changed: {name}"
-                    )));
-                }
-            }
-        } else {
-            std::fs::create_dir_all(&self.inner.directory)?;
-            for (name, content) in assets {
-                write_asset(self.inner.directory.join(name), content)?;
-            }
-            write_asset(
-                self.inner.directory.join("THIRD_PARTY_LICENSES.txt"),
-                NOTICES,
-            )?;
-        }
-        let executable = if cfg!(windows) {
-            app.join(WINDOWS_NODE_HELPER)
-        } else {
-            cursor_executable(app)
+        let (driver, source) = {
+            let loaded = self.inner.adapter.read();
+            (
+                loaded.driver.get(&self.inner.directory)?,
+                loaded.source.clone(),
+            )
         };
-        let mut command = tokio::process::Command::new(executable);
+        self.run_with_driver(
+            mode,
+            input,
+            app,
+            source.as_ref().map(|s| &s.sources),
+            &driver,
+        )
+        .await
+    }
+    async fn run_draft_driver(
+        &self,
+        mode: &str,
+        input: Option<&[u8]>,
+        source: &Sources,
+        driver: &driver::Driver,
+    ) -> Result<serde_json::Value> {
+        // Draft diagnostics may fail or be cancelled. Only an installed bridge
+        // needs its scripts to outlive the driver process.
+        let scratch = tempfile::tempdir()?;
+        let script = driver.executable_in(scratch.path(), false)?;
+        self.run_script(mode, input, self.app_path(), Some(source), &script)
+            .await
+    }
+    async fn run_with_driver(
+        &self,
+        mode: &str,
+        input: Option<&[u8]>,
+        app: &Path,
+        source: Option<&Sources>,
+        driver: &driver::Driver,
+    ) -> Result<serde_json::Value> {
+        let script = driver.executable(
+            &self.inner.directory,
+            matches!(mode, "recheck" | "verify-active"),
+        )?;
+        self.run_script(mode, input, app, source, &script).await
+    }
+    async fn run_script(
+        &self,
+        mode: &str,
+        input: Option<&[u8]>,
+        app: &Path,
+        source: Option<&Sources>,
+        script: &Path,
+    ) -> Result<serde_json::Value> {
+        let resolved;
+        let app = if app == self.app_path() && app.is_dir() {
+            resolved = self.installation()?.app;
+            resolved.as_path()
+        } else {
+            app
+        };
+        let helper = Self::node_executable(app);
+        let executable = if helper.is_file() {
+            helper
+        } else {
+            super::node_on_path().unwrap_or(helper)
+        };
+        let mut command = tokio::process::Command::new(&executable);
         command
-            .arg(&script)
+            .arg(script)
             .arg(app)
             .arg(&self.inner.directory)
             .arg(mode)
@@ -456,11 +738,37 @@ impl NativeAgent {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
         if mode == "install" {
-            command.arg(Self::patch_revision());
+            command.arg(self.patch_revision()).arg("--driver-assets");
+        } else if mode == "check" && source.is_none() && input.is_some() {
+            command.arg("--catalog-stdin");
         }
+        if matches!(mode, "check" | "check-adapter") {
+            command.arg("--package-preflight");
+        }
+        let envelope;
+        let input = if let Some(source) =
+            source.filter(|_| !matches!(mode, "verify" | "verify-active" | "restore"))
+        {
+            command.arg("--adapter-stdin");
+            let payload: Option<serde_json::Value> =
+                input.map(serde_json::from_slice).transpose()?;
+            envelope = serde_json::to_vec(&json!({"source":source, "payload":payload}))?;
+            Some(envelope.as_slice())
+        } else {
+            input
+        };
         #[cfg(windows)]
         command.creation_flags(0x08000000);
-        let mut child = command.spawn()?;
+        let mut child = command.spawn().map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                Error::Config(format!(
+                    "Managed Cursor runtime not found: {}",
+                    executable.display()
+                ))
+            } else {
+                Error::Io(error)
+            }
+        })?;
         if let Some(mut stdin) = child.stdin.take() {
             if let Some(input) = input {
                 use tokio::io::AsyncWriteExt;
@@ -489,16 +797,7 @@ impl NativeAgent {
         Ok(serde_json::from_slice(&output.stdout)?)
     }
 }
-fn write_asset(path: impl AsRef<Path>, content: &str) -> Result<()> {
-    let path = path.as_ref();
-    if std::fs::read(path).is_ok_and(|old| old == content.as_bytes()) {
-        return Ok(());
-    }
-    let temporary = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-    std::fs::write(&temporary, content)?;
-    std::fs::rename(temporary, path)?;
-    Ok(())
-}
+
 pub(super) fn installed_app_path() -> Result<PathBuf> {
     resolve_installed_app_path(
         std::env::var_os("CURSOR_APP_DIR"),
@@ -823,6 +1122,7 @@ mod lifecycle_tests {
                 .collect(),
         };
         let mut installed = InstalledNative {
+            driver_profile: None,
             check: check.clone(),
             observation: Some((native.fingerprint().unwrap(), true)),
             catalog: None,
@@ -939,11 +1239,14 @@ mod lifecycle_tests {
                 app: directory.path().join("missing-installation"),
                 directory: native_dir.clone(),
                 key: "test-key".into(),
+
+                adapter: Default::default(),
                 installed: Mutex::new(None),
             }),
         };
         let harness = CursorHarness {
             inner: Arc::new(crate::local_app::Inner {
+                service: Default::default(),
                 native,
                 store: store.clone(),
                 ca: CaManager::in_directory(directory.path().join("ca")),
@@ -962,6 +1265,41 @@ mod lifecycle_tests {
             assert!(!native_dir.exists());
             assert!(store.cursor_takeover_enabled().await.unwrap());
         }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn restores_a_manifest_written_with_the_configured_windows_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let app = temp.path().join("Editor");
+        std::fs::create_dir(&app).unwrap();
+        let configured = temp.path().join("editor");
+        let native = NativeAgent::in_directory(configured.clone(), temp.path().join("data"));
+
+        // Older JS installers hashed the supplied casing, even on NTFS.
+        let hash = |bytes: &[u8]| hex::encode(Sha256::digest(bytes));
+        let backup = native
+            .driver_data()
+            .join("installations")
+            .join(hash(configured.to_str().unwrap().as_bytes()));
+        std::fs::create_dir_all(&backup).unwrap();
+        let file = app.join("product.json");
+        std::fs::write(&file, "patched").unwrap();
+        std::fs::write(backup.join("original-0.js"), "original").unwrap();
+        let manifest = backup.join("manifest.json");
+        std::fs::write(
+            &manifest,
+            json!({"files":[{
+                "file":"product.json","original":hash(b"original"),"patched":hash(b"patched")
+            }]})
+            .to_string(),
+        )
+        .unwrap();
+
+        assert!(native.has_restore_record().unwrap());
+        native.disable().await.unwrap();
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "original");
+        assert!(!manifest.exists());
     }
 
     #[test]
@@ -1174,6 +1512,7 @@ mod lifecycle_tests {
         .unwrap();
         let harness = CursorHarness {
             inner: Arc::new(crate::local_app::Inner {
+                service: Default::default(),
                 native: NativeAgent::in_directory(detected.clone(), dir.path().join("native")),
                 store: store.clone(),
                 ca: CaManager::in_directory(dir.path().join("ca")),

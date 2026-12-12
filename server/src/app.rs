@@ -62,7 +62,7 @@ impl App {
             )),
         );
         let services = CursorServices::new(store.clone(), provider.clone(), Some(plugins.clone()));
-        let harness = CursorHarness::new(store.clone(), clients.clone())?;
+        let harness = CursorHarness::startup(store.clone(), clients.clone()).await?;
         let shutdown = CancellationToken::new();
         let control = control::ControlState::new(
             store.clone(),
@@ -84,11 +84,11 @@ impl App {
                 config.provider_stream_idle_timeout,
             ),
             harness.native_agent(),
-        );
-        let mut router =
-            api::cursor::router(services.with_native(harness.native_agent()), clients)?
-                .merge(byok)
-                .merge(native);
+        )
+        .layer(axum::Extension(harness.clone()));
+        let cursor =
+            api::cursor::router(services.with_harness(harness.clone()), clients)?.merge(native);
+        let mut router = harness.track_cursor_requests(cursor).merge(byok);
         router = match &config.console {
             Some(ConsoleSource::Directory(directory)) => {
                 router.merge(control::web_router(control.clone(), directory))

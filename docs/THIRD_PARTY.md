@@ -28,6 +28,6 @@ Rust、JavaScript 和 Go 依赖分别以相应清单和锁文件为准。更新�
 
 ## Cursor 原生运行时与入口安装器
 
-`server/native-agent/install.bundle.mjs` 仅包含本项目安装与路由代码及 Babel 等构建依赖，不包含 Cursor 原生 bundle、提示词或工具实现。构建保留依赖 legal comments，并生成 `server/native-agent/THIRD_PARTY_LICENSES.txt`，安装器与许可说明一起写入本地用户数据目录。
+`server/native-agent/vendor.bundle.mjs` 提供 Babel、protobuf 等驱动依赖与内置适配。服务和驱动共用 `server/native-agent/quickjs.bundle.mjs` 中的 QuickJS 加载器。可编辑的原生驱动以源码随附。构建保留依赖的许可注释，并生成 `server/native-agent/THIRD_PARTY_LICENSES.txt`。宿主将许可说明随运行文件写入本地用户数据目录。应用不分发 Cursor 原生 bundle、提示词或工具实现。
 
 运行时从用户已安装的 Cursor 调用原生工厂，并为可恢复的安装改动在本机保存原始文件备份。Cursor 代码与服务受其自身条款约束，不属于本仓库 MIT 授权范围。原生备份、请求记录和本机账号数据不得提交到仓库。

@@ -6,13 +6,8 @@ use serde_json::Value;
 use crate::{Error, Result};
 
 const NO_PROXY_KEY: &str = "http.noProxy";
-const KEYS: [&str; 5] = [
-    "http.proxy",
-    "http.proxyKerberosServicePrincipal",
-    "http.proxySupport",
-    "cursor.general.disableHttp2",
-    "http.experimental.systemCertificatesV2",
-];
+const PROXY: &str = "http.proxy";
+const PRINCIPAL: &str = "http.proxyKerberosServicePrincipal";
 
 fn path() -> Result<PathBuf> {
     let home = dirs::home_dir()
@@ -89,60 +84,104 @@ pub(super) fn restore_update_patch(
     }
 }
 
+fn proxy_patch(url: &str) -> [(&'static str, Value); 5] {
+    [
+        (PROXY, Value::from(url)),
+        (PRINCIPAL, Value::from(url)),
+        ("http.proxySupport", Value::from("on")),
+        ("cursor.general.disableHttp2", Value::Bool(true)),
+        ("http.experimental.systemCertificatesV2", Value::Bool(true)),
+    ]
+}
+
 pub fn write_proxy_settings(proxy_url: &str) -> Result<()> {
     let mut settings = read()?;
     settings.remove(NO_PROXY_KEY);
-    settings.insert(KEYS[0].into(), Value::String(proxy_url.into()));
-    settings.insert(KEYS[1].into(), Value::String(proxy_url.into()));
-    settings.insert(KEYS[2].into(), Value::String("on".into()));
-    settings.insert(KEYS[3].into(), Value::Bool(true));
-    settings.insert(KEYS[4].into(), Value::Bool(true));
+    for (key, value) in proxy_patch(proxy_url) {
+        settings.insert(key.into(), value);
+    }
     write(&settings)
 }
 
-pub fn clear_proxy_settings() -> Result<()> {
+pub fn settings_match(proxy_url: &str) -> Result<bool> {
+    let settings = read()?;
+    Ok(proxy_patch(proxy_url)
+        .iter()
+        .all(|(key, value)| settings.get(*key) == Some(value)))
+}
+
+pub fn clear_proxy_settings(active: Option<&str>) -> Result<()> {
     let mut settings = read()?;
     let before = settings.len();
-    for key in KEYS {
-        settings.remove(key);
-    }
+    remove_proxy_patch(&mut settings, active);
     if settings.len() != before {
         write(&settings)?;
     }
     Ok(())
 }
 
-pub fn settings_match(proxy_url: &str) -> Result<bool> {
-    let settings = read()?;
-    Ok(
-        settings.get(KEYS[0]) == Some(&Value::String(proxy_url.into()))
-            && settings.get(KEYS[1]) == Some(&Value::String(proxy_url.into()))
-            && settings.get(KEYS[2]) == Some(&Value::String("on".into()))
-            && settings.get(KEYS[3]) == Some(&Value::Bool(true))
-            && settings.get(KEYS[4]) == Some(&Value::Bool(true)),
-    )
-}
-
-pub fn clear_stale_managed_settings() -> Result<()> {
-    let settings = read()?;
-    let managed_signature = settings.get(KEYS[2]) == Some(&Value::String("on".into()))
-        && settings.get(KEYS[3]) == Some(&Value::Bool(true))
-        && settings.get(KEYS[4]) == Some(&Value::Bool(true));
-    let loopback = settings
-        .get(KEYS[0])
-        .and_then(Value::as_str)
-        .and_then(|value| value.parse::<reqwest::Url>().ok())
-        .and_then(|url| url.host_str().map(str::to_owned))
-        .is_some_and(|host| matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1"));
-    if managed_signature && loopback {
-        clear_proxy_settings()?;
+fn remove_proxy_patch(settings: &mut BTreeMap<String, Value>, active: Option<&str>) {
+    let proxy = settings.get(PROXY).and_then(Value::as_str);
+    let principal = settings.get(PRINCIPAL).and_then(Value::as_str);
+    let Some(url) = active.or(proxy) else { return };
+    // Without a live listener, identify BYOK by the same local endpoint in both fields.
+    let owned = if active.is_some() {
+        proxy == active || principal == active
+    } else {
+        proxy == principal
+            && url
+                .strip_prefix("http://127.0.0.1:")
+                .is_some_and(|port| port.parse::<u16>().is_ok())
+    };
+    if !owned {
+        return;
     }
-    Ok(())
+    for (key, value) in proxy_patch(url) {
+        if settings.get(key) == Some(&value) {
+            settings.remove(key);
+        }
+    }
 }
 
 #[cfg(test)]
-mod update_tests {
+mod tests {
     use super::*;
+
+    #[test]
+    fn proxy_cleanup_preserves_user_edits_and_unrelated_proxies() {
+        let url = "http://127.0.0.1:12345";
+        let other = "http://127.0.0.1:54321";
+        let mut original = BTreeMap::from([
+            (PROXY.into(), Value::from(url)),
+            (PRINCIPAL.into(), Value::from(url)),
+            ("http.proxySupport".into(), Value::from("on")),
+            ("cursor.general.disableHttp2".into(), Value::Bool(false)),
+            (
+                "http.experimental.systemCertificatesV2".into(),
+                Value::Bool(true),
+            ),
+        ]);
+        for active in [Some(url), None] {
+            let mut current = original.clone();
+            remove_proxy_patch(&mut current, active);
+            assert_eq!(
+                current,
+                BTreeMap::from([("cursor.general.disableHttp2".into(), Value::Bool(false))])
+            );
+        }
+        original.insert("cursor.general.disableHttp2".into(), Value::Bool(true));
+        let mut current = original.clone();
+        remove_proxy_patch(&mut current, Some(other));
+        assert_eq!(current, original);
+
+        original.insert(PROXY.into(), Value::from(other));
+        let mut current = original.clone();
+        remove_proxy_patch(&mut current, None);
+        assert_eq!(current, original);
+        remove_proxy_patch(&mut current, Some(url));
+        assert_eq!(current[PROXY], other);
+        assert!(!current.contains_key(PRINCIPAL));
+    }
 
     #[test]
     fn managed_updates_pin_both_editor_and_harness_and_restore_only_owned_values() {

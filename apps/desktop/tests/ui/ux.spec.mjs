@@ -353,7 +353,7 @@ test("overview matches the preview navigation and chart layout at both desktop s
   await page.addInitScript(() => localStorage.setItem("byok.onboarding.dismissed", "1"));
   await page.goto(`${app.origin}/__byok-api__/#/`);
   const nav = page.getByRole("navigation", { name: "主菜单" });
-  await expect(nav.getByRole("link")).toHaveText(["概览", "调用", "模型", "插件"]);
+  await expect(nav.getByRole("link")).toHaveText(["概览", "调用", "模型", "插件", "适配"]);
   const currentPage = nav.getByRole("link", { name: "概览", exact: true });
   await expect(currentPage).toHaveAttribute("aria-current", "page");
   const labelColor = await currentPage.evaluate((link) => getComputedStyle(link).color);
@@ -365,6 +365,7 @@ test("overview matches the preview navigation and chart layout at both desktop s
   const legendItem = page.getByRole("button", { name: "缓存读取", exact: true });
   for (const [width, height] of [[820, 558], [1280, 800]]) {
     await page.setViewportSize({ width, height });
+    await expect(page.getByRole("main").locator('a[href$="/cursor-service"]')).toHaveCount(0);
     const [navItem, takeover, settings, heading, legend] = await Promise.all([
       nav.getByRole("link").last(), page.getByRole("switch", { name: "Cursor 接管" }),
       page.getByRole("link", { name: "设置" }), title, legendItem,
@@ -373,6 +374,10 @@ test("overview matches the preview navigation and chart layout at both desktop s
     expect(settings.y).toBeGreaterThan(takeover.y);
     expect(Math.abs(heading.y + heading.height / 2 - legend.y - legend.height / 2)).toBeLessThan(2);
   }
+  await nav.getByRole("link", { name: "适配", exact: true }).click();
+  await expect(page).toHaveURL(/#\/cursor-service$/);
+  await expect(nav.getByRole("link", { name: "适配", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("heading", { name: "适配", exact: true })).toBeVisible();
 });
 
 test("calls page refreshes via SSE without 2-second idle polling", async ({ page, app }) => {

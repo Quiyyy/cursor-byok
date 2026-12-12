@@ -1,0 +1,93 @@
+@use "../../styles/typography" as type;
+
+.content {
+  display: grid;
+  min-height: calc(100vh - var(--app-content-top) - var(--app-page-padding) - var(--app-page-padding));
+  align-content: center;
+  justify-items: center;
+  gap: 28px;
+  grid-template-columns: minmax(0, 1fr);
+  color: var(--vscode-foreground);
+
+  &[data-expanded="true"] { gap: 22px; }
+  h2, p { margin: 0; line-height: 1.55; }
+  h2 { font-size: type.$font-size-base; font-weight: 600; }
+  p, code { font-size: type.$font-size-xs; overflow-wrap: anywhere; user-select: text; }
+  p { color: var(--vscode-descriptionForeground); }
+  code { font-family: var(--oa-code-font); }
+  .error { color: var(--vscode-errorForeground); white-space: pre-wrap; }
+}
+
+.overview {
+  display: grid;
+  width: min(100%, 580px);
+  justify-items: center;
+  gap: 6px;
+  text-align: center;
+  .buttons { margin-top: 12px; }
+}
+
+.pair, .meta, .buttons, .bridge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pair { margin-bottom: 12px; }
+.tile {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 13px;
+  border: 1px solid var(--vscode-sideBar-border);
+  background: var(--vscode-editorWidget-background);
+  &:first-child {
+    background: var(--vscode-foreground);
+    color: var(--vscode-editor-background);
+    border-color: transparent;
+  }
+  svg { width: 29px; height: 29px; stroke: currentColor; }
+}
+
+.bridge {
+  color: var(--vscode-descriptionForeground);
+  &[data-ready="true"] { color: var(--vscode-testing-iconPassed); }
+  &[data-issue="true"] { color: var(--vscode-editorWarning-foreground); }
+  &::before, &::after {
+    content: "";
+    width: 24px;
+    border-top: 1px dashed var(--vscode-input-border);
+  }
+}
+
+.meta {
+  font-size: type.$font-size-xs;
+  color: var(--vscode-descriptionForeground);
+  span + span::before { content: "·"; margin-inline-end: 8px; }
+}
+
+.up { transform: rotate(180deg); }
+.buttons { flex-wrap: wrap; }
+.manual {
+  display: grid;
+  width: min(100%, 580px);
+  padding: 16px 18px;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px 10px;
+  font-size: type.$font-size-xs;
+  span { color: var(--vscode-descriptionForeground); }
+}
+
+.syncResult {
+  display: grid;
+  gap: 5px;
+  ul { margin: 0; padding-inline-start: 18px; }
+}

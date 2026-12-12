@@ -15,7 +15,7 @@
 | `server/plugins/build-in/*/assets/` | 内置账号插件图标 | 随对应插件更新 |
 | `apps/desktop/src/shared/assets/fonts/` | 当前 UI 字体资源 | 单独核对字体来源和分发许可 |
 | `server/prompt/cursor/commit/` | 独立 Commit 生成模板 | 保持语义与 LF 换行 |
-| `server/native-agent/install.bundle.mjs` | 本项目原生入口安装器及依赖 | 使用 `node server/native-agent/build.mjs` 生成，保留依赖许可 |
+| `server/native-agent/vendor.bundle.mjs`、`server/native-agent/quickjs.bundle.mjs` | 原生驱动依赖与内置适配、共用的 QuickJS 加载器 | 使用 `node server/native-agent/build.mjs` 生成，保留依赖许可 |
 
 第三方图形、字体和模型权重不因位于本仓库而自动获得项目 MIT 许可。详见[第三方说明](./THIRD_PARTY.md)。
 

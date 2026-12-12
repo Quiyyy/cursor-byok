@@ -3,7 +3,35 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 
-function readConnection(configPath = path.join(__dirname, 'connection.json')) {
+// Only compare the selected public model identifier. Neither the discovery
+// object nor the endpoint/credentials are passed to editable JavaScript.
+function hasDiscoveredModel(discovery, modelId, lists = [{path:['allModelIds'],id:[]}]) {
+  const validPath = p => Array.isArray(p) && p.every(k => typeof k === 'string' && k.length > 0);
+  if (!Array.isArray(lists) || !lists.length || !lists.every(v => v && validPath(v.path) && validPath(v.id))) {
+    throw Error('modelDiscoveryLists must describe list and model ID paths');
+  }
+  function at(value, keys) {
+    for (const key of keys) {
+      if (value === null || typeof value !== 'object') return undefined;
+      value = Object.getOwnPropertyDescriptor(value,key)?.value;
+    }
+    return value;
+  }
+  return lists.some(({path,id}) => {
+    const items = at(discovery,path);
+    if (!Array.isArray(items)) return false;
+    for (let i=0; i<items.length; i++) {
+      if (at(Object.getOwnPropertyDescriptor(items,i)?.value,id) === modelId) return true;
+    }
+    return false;
+  });
+}
+exports.hasDiscoveredModel = hasDiscoveredModel;
+
+// Deployed drivers live in native-agent/driver-code/<snapshot>/.
+const descriptor = path.basename(path.dirname(__dirname)) === 'driver-code'
+  ? path.resolve(__dirname, '../../connection.json') : path.join(__dirname, 'connection.json');
+function readConnection(configPath = descriptor) {
   const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
   if (!config.enabled) throw new Error('Cursor BYOK 接管未开启');
   return config;
@@ -46,18 +74,22 @@ async function run(turn, loadNative, getPrivacyMode, createWebSearch, loadContro
 }
 exports.run = run;
 
-async function route(turn, loadNative, getPrivacyMode, createWebSearch, configPath = path.join(__dirname, 'connection.json'), receiver) {
+async function route(turn, loadNative, getPrivacyMode, createWebSearch, configPath = descriptor, receiver) {
   const selected = turn.runOptions.requestedModel?.modelId || turn.modelDetails?.modelId;
   if (!selected?.startsWith('byok:')) return;
   const config = readConnection(configPath);
-  const response = await fetch(`${config.baseUrl}/models/${encodeURIComponent(selected)}`, {
+  const response = await fetch(`${config.baseUrl}/models/${encodeURIComponent(selected)}/exchange`, {
+    method: 'POST',
     headers: {
-      Authorization: `Bearer ${config.apiKey}`
+      Authorization: `Bearer ${config.apiKey}`,
+      'Content-Type':'application/json'
     },
+    body: JSON.stringify({method:'select',id:selected}),
     signal: turn.ctx.signal
   });
   if (!response.ok) throw new Error(`Cursor BYOK model unavailable (${response.status})`);
-  const model = await response.json();
+  const {model} = await response.json();
+  if (!model || model.id !== selected) throw Error('Cursor BYOK could not bind the selected model');
   const context = model.contextWindowTokens;
   if (context != null && (!Number.isSafeInteger(context) || context <= 0)) {
     throw new Error('BYOK 上下文窗口必须是完整 token 数值');
@@ -99,7 +131,7 @@ async function route(turn, loadNative, getPrivacyMode, createWebSearch, configPa
     ...endpoint,
     fetchImpl: (url, init) => fetch(url, {...init, signal: turn.ctx.signal})
   });
-  if (!refreshed.allModelIds.includes(model.modelId)) throw new Error('Cursor BYOK model metadata unavailable');
+  if (!hasDiscoveredModel(refreshed,model.modelId,config.driverProfile?.modelDiscoveryLists)) throw new Error('Cursor BYOK model metadata unavailable');
   return {
     details,
     options,

@@ -1,14 +1,17 @@
 //! Coordinates a checked official package, the existing BYOK patcher and one Cursor restart.
 mod install;
 mod package;
+pub(super) use package::DiscoveryRequest;
 mod prepare;
 #[cfg(test)]
 mod tests;
 mod windows;
 
+#[cfg(test)]
+use super::NativeAgent;
 use super::{settings, CursorHarness};
 use crate::{
-    local_app::native_agent::{NativeAgent, NativeCapabilities, NativeCheck},
+    local_app::native_agent::{NativeCapabilities, NativeCheck},
     Error, Result,
 };
 use parking_lot::RwLock;
@@ -228,6 +231,15 @@ fn atomic_json(path: &Path, value: &impl Serialize) -> Result<()> {
 }
 
 impl CursorHarness {
+    pub(crate) async fn check_adapter_update(
+        &self,
+        sample: &serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let metadata = self.inner.native.draft_update_metadata(sample).await?;
+        Ok(serde_json::to_value(package::Release::from_metadata(
+            metadata,
+        )?)?)
+    }
     pub async fn cursor_update_status(&self) -> Result<Status> {
         let saved = self.inner.store.cursor_update_settings().await?;
         let runtime = &self.inner.update;

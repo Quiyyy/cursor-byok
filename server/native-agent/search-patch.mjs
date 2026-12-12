@@ -1,5 +1,5 @@
+import {generatorModule as gm} from './vendor.bundle.mjs';
 // Bind each router to its own native authenticated client; no process-wide client registry.
-import gm from '../../apps/desktop/node_modules/@babel/generator/lib/index.js';
 import { UnsupportedOptionalBoundary } from './bundle-patch.mjs';
 const generate=gm.default??gm;
 const code=node=>generate(node,{compact:true}).code;

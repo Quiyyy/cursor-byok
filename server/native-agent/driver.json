@@ -1,0 +1,14 @@
+{
+  "kind": "cursor-byok-managed-driver",
+  "abi": 1,
+  "version": "1.0.0",
+  "requiredFiles": {
+    "host": "extensions/cursor-agent-host/dist/main.js",
+    "runtime": "extensions/cursor-local-agent-runtime/dist/main.js",
+    "workbench": "out/vs/workbench/workbench.desktop.main.js",
+    "product": "product.json"
+  },
+  "numberedChunks": [
+    "extensions/cursor-agent-host/dist"
+  ]
+}
