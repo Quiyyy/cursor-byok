@@ -102,13 +102,14 @@ export interface CursorHarnessStatus {
 }
 
 export interface CursorServiceStatus {
-  customized: boolean;
+  customized: boolean | null;
+  selectionError?: string;
   activation?: {
     id: string;
     state: "waiting" | "switching" | "active" | "saved" | "rolledBack" | "failed";
     message?: string | null;
   } | null;
-  managedDriver?: { version: string; sha256: string };
+  managedDriver?: { version: string; sha256: string } | null;
   workspace: string;
   hasWorkspace: boolean;
   pendingActivation: boolean;

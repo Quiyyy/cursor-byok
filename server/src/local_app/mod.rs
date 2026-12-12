@@ -99,10 +99,32 @@ struct Inner {
 
 impl CursorHarness {
     pub fn new(store: Store, clients: crate::network::NetworkClients) -> Result<Self> {
+        Self::with_native(store, clients, NativeAgent::managed()?)
+    }
+
+    pub(crate) async fn startup(
+        store: Store,
+        clients: crate::network::NetworkClients,
+    ) -> Result<Self> {
+        let native = NativeAgent::unloaded()?;
+        let harness = Self::with_native(store, clients, native)?;
+        let selected = harness
+            .service()
+            .load_on_startup(&harness.inner.store)
+            .await?;
+        harness.inner.native.set_adapter(selected);
+        Ok(harness)
+    }
+
+    fn with_native(
+        store: Store,
+        clients: crate::network::NetworkClients,
+        native: NativeAgent,
+    ) -> Result<Self> {
         Ok(Self {
             inner: Arc::new(Inner {
                 service: Default::default(),
-                native: NativeAgent::managed()?,
+                native,
                 store,
                 ca: CaManager::managed()?,
                 ca_initialization: Mutex::new(()),
@@ -343,10 +365,14 @@ impl CursorHarness {
         if self.service().running() {
             return Ok(());
         }
-        settings::clear_stale_managed_settings()?;
-        if self.inner.store.cursor_takeover_enabled().await?
-            && matches!(self.inner.ca.state()?, CaState::Ready)
-        {
+        let enabled = self.inner.store.cursor_takeover_enabled().await?;
+        // A damaged selection can disable takeover after an unclean exit.
+        // Restore using the installation's own backup, independent of the draft.
+        if !enabled && self.inner.native.has_restore_record()? {
+            return self.disable_inner().await;
+        }
+        settings::clear_proxy_settings(None)?;
+        if enabled && matches!(self.inner.ca.state()?, CaState::Ready) {
             if let Err(error) = self.enable().await {
                 if let Err(cleanup) = self.disable_inner().await {
                     tracing::warn!(%cleanup, "failed to clean up startup takeover");
@@ -364,6 +390,13 @@ impl CursorHarness {
         self.disable_inner().await
     }
 
+    async fn stop_transport(&self) -> Result<()> {
+        let mut proxy = self.inner.proxy.lock().await;
+        let settings = settings::clear_proxy_settings(proxy.url().as_deref());
+        proxy.stop().await;
+        settings
+    }
+
     async fn disable_inner(&self) -> Result<()> {
         let stopped = self.service().stop().await;
         let native = if self.inner.update.pending() {
@@ -371,8 +404,7 @@ impl CursorHarness {
         } else {
             self.inner.native.disable().await
         };
-        let settings = settings::clear_stale_managed_settings();
-        self.inner.proxy.lock().await.stop().await;
+        let settings = self.stop_transport().await;
         native?;
         settings?;
         stopped

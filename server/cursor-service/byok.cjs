@@ -17,7 +17,7 @@ async function main(action, file) {
     return result;
   }
   const status = await request();
-  if (fs.realpathSync(status.workspace) !== fs.realpathSync(__dirname)) throw Error('The running desktop uses another workspace.');
+  if (fs.realpathSync.native(status.workspace) !== fs.realpathSync.native(__dirname)) throw Error('The running desktop uses another workspace.');
   if (action === 'status') return status;
   if (action === 'guide') return (await request('/adapter/reference')).guide;
   if (action === 'installation') return request('/service/installation');

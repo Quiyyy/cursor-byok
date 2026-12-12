@@ -1,6 +1,6 @@
 import { test, expect } from "./fixture.mjs";
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const control = "/__byok-api__/api/harness/cursor";
@@ -67,6 +67,37 @@ test("the sidebar opens the service workspace and a failed verification preserve
   expect(after.customized).toBe(false);
   expect(await readFile(source, "utf8")).toBe("// local draft");
   await expect(verify).toBeEnabled();
+});
+
+test("an unreadable selection blocks changes but keeps installation recovery available", async ({ page, app }) => {
+  const snapshot = path.join(await openWorkspace(app), "..", "selected.json");
+  await writeFile(snapshot, "{");
+  const invalid = await serviceStatus(app);
+  expect(invalid.selectionError).toBeTruthy();
+  await page.goto(app.origin + "/__byok-api__/#/cursor-service");
+  const main = page.getByRole("main");
+  await expect(main.getByText("无法读取接管状态")).toBeVisible();
+  await expect(main.getByRole("alert")).toHaveText(invalid.selectionError);
+  await expect(main.getByText("默认适配", { exact: true })).toHaveCount(0);
+  await main.getByRole("button", { name: "更多操作" }).click();
+  const apply = main.getByRole("button", { name: "应用修改" });
+  await expect(apply).toBeDisabled();
+  await expect(main.getByRole("button", { name: "恢复默认" })).toBeDisabled();
+
+  // Simulate an outstanding installation and a failure to restore its files.
+  const endpoint = "**/api/harness/cursor/service";
+  await page.route(endpoint, route => route.request().method() === "GET"
+    ? route.fulfill({ json: { ...invalid, recoveryPending: true } })
+    : route.fulfill({ status: 409, json: { message: "Restore failed" } }));
+  await main.getByRole("button", { name: "重试" }).click();
+  await main.getByRole("button", { name: "停止并恢复" }).click();
+  await expect(main.getByRole("alert")).toHaveText("Restore failed");
+
+  await page.unroute(endpoint);
+  await unlink(snapshot);
+  await expect(main.getByText("默认适配", { exact: true })).toBeVisible({ timeout: 8500 });
+  await expect(main.getByRole("alert")).toHaveCount(0);
+  await expect(apply).toBeEnabled();
 });
 
 test("copying agent instructions prepares the real workspace without opening the file manager", async ({ page, app }) => {

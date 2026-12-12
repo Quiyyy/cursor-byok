@@ -216,7 +216,7 @@ impl Fixture {
         let root = native.service_directory();
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("selected.json"),serde_json::json!({
-            "sources":{},
+            "sources":{"service.mjs":"export function dispatch() {}"},
             "native_aliases":{"/aiserver.v2.ModelCatalogService/GetPreferredModel":"GetDefaultModel"}
         }).to_string()).unwrap();
         native.reload_adapter().unwrap();

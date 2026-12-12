@@ -23,36 +23,32 @@ const ENTRY: &str = "service.mjs";
 const BUILTIN: &str = include_str!("../../../cursor-service/service.mjs");
 const SELECTED: &str = "selected.json";
 
-fn is_gateway(snapshot: &Value) -> bool {
-    snapshot["plan"]["hostResources"] == json!([])
+enum Snapshot {
+    Builtin,
+    Native(Selection),
+    RetiredGateway,
 }
 
-fn read_snapshot(path: &std::path::Path) -> Result<Option<Value>> {
-    Ok(read(path)?
-        .map(|raw| serde_json::from_str(&raw))
-        .transpose()?)
-}
-
-// The preview could save a selection that explicitly declined installation.
-// Clear the persisted switch before archiving it, leaving the draft untouched.
-pub(crate) async fn retire_gateway_selection(store: &crate::store::Store) -> Result<()> {
-    let root = crate::config::managed_data_dir()?.join("native-agent/service");
-    retire_gateway_snapshot(store, &root).await
-}
-
-async fn retire_gateway_snapshot(
-    store: &crate::store::Store,
-    root: &std::path::Path,
-) -> Result<()> {
-    let path = root.join(SELECTED);
-    if read_snapshot(&path)?.as_ref().is_some_and(is_gateway) {
-        store.set_cursor_takeover_enabled(false).await?;
-        let archive = root.join(format!("retired-gateway-{}.json", uuid::Uuid::new_v4()));
-        if let Err(error) = fs::rename(&path, archive) {
-            tracing::warn!(%error, "Could not archive gateway-only selection; Cursor takeover remains disabled");
-        }
+impl Snapshot {
+    fn read(root: &std::path::Path) -> Result<Self> {
+        let path = root.join(SELECTED);
+        let load = || -> Result<Self> {
+            let Some(raw) = read(&path)? else {
+                return Ok(Self::Builtin);
+            };
+            let value: Value = serde_json::from_str(&raw)?;
+            if value["plan"]["hostResources"] == json!([]) {
+                return Ok(Self::RetiredGateway);
+            }
+            let mut selected: Selection = serde_json::from_value(value)?;
+            if !selected.sources.contains_key(ENTRY) {
+                return Err(Error::Config(format!("missing {ENTRY}")));
+            }
+            selected.sources.remove("byok-package.json");
+            Ok(Self::Native(selected))
+        };
+        load().map_err(|e| Error::Config(format!("Cannot load {}: {e}", path.display())))
     }
-    Ok(())
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,16 +61,10 @@ pub(super) struct Selection {
 
 impl Selection {
     pub(super) fn load(root: &std::path::Path) -> Result<Option<Self>> {
-        read_snapshot(&root.join(SELECTED))?
-            .filter(|v| !is_gateway(v))
-            .map(Self::parse)
-            .transpose()
-    }
-
-    fn parse(raw: Value) -> Result<Self> {
-        let mut selected: Self = serde_json::from_value(raw)?;
-        selected.sources.remove("byok-package.json");
-        Ok(selected)
+        match Snapshot::read(root)? {
+            Snapshot::Native(selection) => Ok(Some(selection)),
+            Snapshot::Builtin | Snapshot::RetiredGateway => Ok(None),
+        }
     }
 
     fn is_default(&self) -> bool {
@@ -89,7 +79,7 @@ fn builtin() -> Selection {
         native_aliases: Default::default(),
     }
 }
-fn default_sources() -> Sources {
+pub(super) fn default_sources() -> Sources {
     let mut sources = NativeAgent::default_service_adapter_sources();
     sources.insert(ENTRY.into(), BUILTIN.into());
     sources
@@ -144,22 +134,44 @@ impl ServiceHost {
     fn selection_file(&self) -> PathBuf {
         self.root.join(SELECTED)
     }
-    fn selected(&self) -> Result<Selection> {
-        match self.native_snapshot()? {
-            Some(saved) => Selection::parse(saved),
-            None => Ok(builtin()),
+    // A bad adapter must not prevent management and external API startup.
+    pub(super) async fn load_on_startup(
+        &self,
+        store: &crate::store::Store,
+    ) -> Result<Option<Selection>> {
+        match Snapshot::read(&self.root) {
+            Ok(Snapshot::Builtin) => return Ok(None),
+            Ok(Snapshot::Native(selection)) => return Ok(Some(selection)),
+            Ok(Snapshot::RetiredGateway) => {
+                // Disable before archiving a selection that declined installation.
+                store.set_cursor_takeover_enabled(false).await?;
+                let archive = self
+                    .root
+                    .join(format!("retired-gateway-{}.json", uuid::Uuid::new_v4()));
+                if let Err(error) = fs::rename(self.selection_file(), archive) {
+                    tracing::warn!(%error, "Could not archive gateway-only selection; Cursor takeover remains disabled");
+                }
+            }
+            Err(error) => {
+                store.set_cursor_takeover_enabled(false).await?;
+                tracing::warn!(%error, "Cursor takeover disabled; saved adapter left untouched");
+            }
         }
+        Ok(None)
     }
-    // A pending archive must never authorize installation or be overwritten.
-    fn native_snapshot(&self) -> Result<Option<Value>> {
-        let saved = read_snapshot(&self.selection_file())?;
-        if saved.as_ref().is_some_and(is_gateway) {
-            return Err(Error::Busy(
+    fn selected(&self) -> Result<Selection> {
+        Ok(self.native_snapshot()?.unwrap_or_else(builtin))
+    }
+    // A broken selection or pending archive may not be used or overwritten.
+    fn native_snapshot(&self) -> Result<Option<Selection>> {
+        match Snapshot::read(&self.root)? {
+            Snapshot::Builtin => Ok(None),
+            Snapshot::Native(selection) => Ok(Some(selection)),
+            Snapshot::RetiredGateway => Err(Error::Busy(
                 "Release selected.json and restart BYOK to archive the old gateway selection"
                     .into(),
-            ));
+            )),
         }
-        Ok(saved)
     }
     pub fn running(&self) -> bool {
         self.active
@@ -381,20 +393,25 @@ impl CursorHarness {
     }
     pub(crate) fn service_status(&self) -> Result<Value> {
         let service = self.service();
-        let saved = Selection::load(&service.root)?;
-        let customized = saved.is_some();
-        let selected = saved.unwrap_or_else(builtin);
-        let pending_activation = service.pending_activation(&selected);
-        let managed_driver = selected
-            .driver
-            .unwrap_or_else(|| Driver::bundled().identity());
-        Ok(json!({
-            "customized":customized, "pendingActivation":pending_activation,
-            "managedDriver":managed_driver, "workspace":service.workspace(),
-            "hasWorkspace":service.workspace().join(ENTRY).is_file(),
+        // Recovery must stay available even if the next selection is unreadable.
+        let mut status = json!({
+            "workspace":service.workspace(), "hasWorkspace":service.workspace().join(ENTRY).is_file(),
             "pid":service.pid(), "activation": *service.activation.read(),
-            "recoveryPending":(!service.running() && self.inner.native.has_restore_record()?)
-        }))
+            "recoveryPending":!service.running() && self.inner.native.has_restore_record()?,
+            "customized":null, "managedDriver":null, "pendingActivation":false
+        });
+        match service.native_snapshot() {
+            Ok(saved) => {
+                status["customized"] = json!(saved.is_some());
+                let selected = saved.unwrap_or_else(builtin);
+                status["pendingActivation"] = json!(service.pending_activation(&selected));
+                status["managedDriver"] = json!(selected
+                    .driver
+                    .unwrap_or_else(|| Driver::bundled().identity()));
+            }
+            Err(error) => status["selectionError"] = json!(error.to_string()),
+        }
+        Ok(status)
     }
     /// Applying persists the next selection. A healthy live process continues
     /// using its original source until the next start.
@@ -481,11 +498,14 @@ impl CursorHarness {
     async fn validate_and_apply(&self, action: &str) -> Result<Value> {
         let service = self.service();
         let native = &self.inner.native;
+        let save = action != "check";
+        if save {
+            service.native_snapshot()?;
+        }
         let sources = service.draft()?;
         let (report, catalog) = service
             .preflight_package(native.app_path(), &sources)
             .await?;
-        let save = action != "check";
         let live = service.running();
         let activate = action == "activate" && self.inner.store.cursor_takeover_enabled().await?;
         if activate {

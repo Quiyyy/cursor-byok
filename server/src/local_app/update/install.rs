@@ -179,8 +179,7 @@ impl CursorHarness {
         } else {
             self.service().stop().await?;
             self.inner.native.disable().await?;
-            settings::clear_proxy_settings()?;
-            self.inner.proxy.lock().await.stop().await;
+            self.stop_transport().await?;
         }
         runtime.phase(Phase::Starting);
         operation.phase = Phase::Starting;

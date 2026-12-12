@@ -178,12 +178,46 @@ impl ServiceHost {
             // Adopt a pre-feature workspace only if it matches the entire package.
             return atomic_file(&marker, &serde_json::to_vec(&next)?);
         }
-        if prior.as_ref() != Some(&actual) {
+        let Some(prior) = prior else { return Ok(()) };
+        // A file-wise refresh can be interrupted. Resume only if every file is
+        // still a known old or new default and no shared file has been removed.
+        if actual
+            .iter()
+            .any(|(name, hash)| prior.get(name) != Some(hash) && next.get(name) != Some(hash))
+            || prior
+                .keys()
+                .any(|name| next.contains_key(name) && !actual.contains_key(name))
+        {
             return Ok(());
         }
         let staged = self.stage_workspace(defaults, &next)?;
-        fs::rename(&path, self.pending_workspace())?;
-        self.publish_workspace(staged.path(), &actual)
+        match fs::rename(&path, self.pending_workspace()) {
+            Ok(()) => self.publish_workspace(staged.path(), &actual),
+            // Windows locks a working directory (sharing violation) and its parents (access denied).
+            #[cfg(windows)]
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32)) => {
+                self.sync_files(defaults.clone())?;
+                for (name, hash) in actual.iter().filter(|(n, _)| !next.contains_key(*n)) {
+                    let old = path.join(name);
+                    if !fs::symlink_metadata(&old)?.is_file() || digest(&fs::read(&old)?) != *hash {
+                        return Err(Error::Busy(format!(
+                            "Local changes to {name} prevent refresh"
+                        )));
+                    }
+                    let backup = self.pending_workspace().join(name);
+                    fs::create_dir_all(backup.parent().unwrap())?;
+                    fs::rename(old, backup)?;
+                }
+                self.recover_workspace()?;
+                if workspace_stamps(&path)?.as_ref() != Some(&next) {
+                    return Err(Error::Busy(
+                        "The service workspace was edited during refresh".into(),
+                    ));
+                }
+                atomic_file(&marker, &serde_json::to_vec(&next)?)
+            }
+            Err(e) => Err(e.into()),
+        }
     }
     fn publish_workspace(&self, staged: &std::path::Path, expected: &Sources) -> Result<()> {
         let publish = (|| -> Result<()> {

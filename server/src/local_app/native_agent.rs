@@ -151,6 +151,11 @@ struct CachedCatalog {
 pub struct NativeAgent {
     inner: Arc<Inner>,
 }
+struct Installation {
+    app: PathBuf,
+    records: PathBuf,
+}
+
 struct Inner {
     app: PathBuf,
     directory: PathBuf,
@@ -179,9 +184,11 @@ impl NativeAgent {
         self.inner.adapter.read().source.clone()
     }
     pub(super) fn reload_adapter(&self) -> Result<()> {
-        let source = Selection::load(&self.service_directory())?;
-        *self.inner.adapter.write() = LoadedAdapter::new(source);
+        self.set_adapter(Selection::load(&self.service_directory())?);
         Ok(())
+    }
+    pub(super) fn set_adapter(&self, source: Option<Selection>) {
+        *self.inner.adapter.write() = LoadedAdapter::new(source);
     }
     pub(super) fn staged(&self) -> Result<Self> {
         Ok(self.for_activation(Selection::load(&self.service_directory())?))
@@ -359,13 +366,15 @@ impl NativeAgent {
     }
 
     pub fn managed() -> Result<Self> {
-        let app = installed_app_path()?;
-        let directory = crate::config::managed_data_dir()?.join("native-agent");
-        let source = Selection::load(&directory.join("service"))?;
+        let native = Self::unloaded()?;
+        native.reload_adapter()?;
+        Ok(native)
+    }
+    pub(super) fn unloaded() -> Result<Self> {
         Ok(Self::with_adapter(
-            app,
-            directory,
-            source,
+            installed_app_path()?,
+            crate::config::managed_data_dir()?.join("native-agent"),
+            None,
             uuid::Uuid::new_v4().to_string(),
         ))
     }
@@ -499,7 +508,7 @@ impl NativeAgent {
                 }
             }
             super::cursor_service::atomic_file(
-                &self.install_directory()?.join("driver-owner.json"),
+                &self.installation()?.records.join("driver-owner.json"),
                 &serde_json::to_vec(&driver.identity())?,
             )?;
             let result = self.run("install", None).await?;
@@ -540,27 +549,52 @@ impl NativeAgent {
         *installed = None;
         Ok(())
     }
-    fn install_directory(&self) -> Result<PathBuf> {
-        let installations = self.inner.directory.join("installations");
-        // Same directory key as the existing installer's hash(fs.realpathSync(app)).
-        let path = self.inner.app.canonicalize()?;
-        let path = path.to_string_lossy();
+    // Pass this exact spelling to Node: fs.realpathSync preserves the spelling
+    // supplied by the caller on Windows, while canonicalize uses the disk case.
+    fn installation(&self) -> Result<Installation> {
+        let app = self.inner.app.canonicalize()?;
         #[cfg(windows)]
-        let path = if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
-            format!(r"\\{unc}")
-        } else {
-            path.trim_start_matches(r"\\?\").to_owned()
+        let app = {
+            let path = app.to_string_lossy();
+            if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+                PathBuf::from(format!(r"\\{unc}"))
+            } else {
+                PathBuf::from(path.trim_start_matches(r"\\?\"))
+            }
         };
-        Ok(installations.join(hex::encode(Sha256::digest(path.as_bytes()))))
+        let records = |path: &Path| {
+            let id = hex::encode(Sha256::digest(path.to_string_lossy().as_bytes()));
+            self.inner.directory.join("installations").join(id)
+        };
+        let dir = records(&app);
+        #[cfg(windows)]
+        {
+            // Finish restoring backups created by the previous JS installer.
+            let supplied = std::path::absolute(&self.inner.app)?;
+            if supplied != app && !dir.join("manifest.json").try_exists()? {
+                let old = records(&supplied);
+                if old.join("manifest.json").try_exists()? {
+                    return Ok(Installation {
+                        app: supplied,
+                        records: old,
+                    });
+                }
+            }
+        }
+        Ok(Installation { app, records: dir })
     }
     pub(super) fn has_restore_record(&self) -> Result<bool> {
         if !self.inner.directory.join("installations").is_dir() || !self.inner.app.exists() {
             return Ok(false);
         }
-        Ok(self.install_directory()?.join("manifest.json").is_file())
+        Ok(self
+            .installation()?
+            .records
+            .join("manifest.json")
+            .try_exists()?)
     }
     fn install_owner(&self) -> Result<Option<driver::ReleaseRef>> {
-        match std::fs::read(self.install_directory()?.join("driver-owner.json")) {
+        match std::fs::read(self.installation()?.records.join("driver-owner.json")) {
             Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e.into()),
@@ -583,9 +617,15 @@ impl NativeAgent {
                 seed
             }
         };
+        let directory = self.installation()?.records;
         self.run_with_driver("restore", None, self.app_path(), None, &owner)
             .await?;
-        match std::fs::remove_file(self.install_directory()?.join("driver-owner.json")) {
+        if directory.join("manifest.json").try_exists()? {
+            return Err(Error::Config(
+                "The native driver did not complete Cursor restoration".into(),
+            ));
+        }
+        match std::fs::remove_file(directory.join("driver-owner.json")) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e.into()),
@@ -673,6 +713,13 @@ impl NativeAgent {
         source: Option<&Sources>,
         script: &Path,
     ) -> Result<serde_json::Value> {
+        let resolved;
+        let app = if app == self.app_path() && app.is_dir() {
+            resolved = self.installation()?.app;
+            resolved.as_path()
+        } else {
+            app
+        };
         let helper = Self::node_executable(app);
         let executable = if helper.is_file() {
             helper
@@ -1218,6 +1265,41 @@ mod lifecycle_tests {
             assert!(!native_dir.exists());
             assert!(store.cursor_takeover_enabled().await.unwrap());
         }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn restores_a_manifest_written_with_the_configured_windows_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let app = temp.path().join("Editor");
+        std::fs::create_dir(&app).unwrap();
+        let configured = temp.path().join("editor");
+        let native = NativeAgent::in_directory(configured.clone(), temp.path().join("data"));
+
+        // Older JS installers hashed the supplied casing, even on NTFS.
+        let hash = |bytes: &[u8]| hex::encode(Sha256::digest(bytes));
+        let backup = native
+            .driver_data()
+            .join("installations")
+            .join(hash(configured.to_str().unwrap().as_bytes()));
+        std::fs::create_dir_all(&backup).unwrap();
+        let file = app.join("product.json");
+        std::fs::write(&file, "patched").unwrap();
+        std::fs::write(backup.join("original-0.js"), "original").unwrap();
+        let manifest = backup.join("manifest.json");
+        std::fs::write(
+            &manifest,
+            json!({"files":[{
+                "file":"product.json","original":hash(b"original"),"patched":hash(b"patched")
+            }]})
+            .to_string(),
+        )
+        .unwrap();
+
+        assert!(native.has_restore_record().unwrap());
+        native.disable().await.unwrap();
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "original");
+        assert!(!manifest.exists());
     }
 
     #[test]

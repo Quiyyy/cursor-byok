@@ -168,8 +168,7 @@ impl CursorHarness {
                 if let Err(cleanup) = candidate.disable().await {
                     tracing::error!(%cleanup,"Failed to restore a newly repaired adapter");
                 }
-                self.inner.proxy.lock().await.stop().await;
-                if let Err(cleanup) = super::super::settings::clear_stale_managed_settings() {
+                if let Err(cleanup) = self.stop_transport().await {
                     tracing::warn!(%cleanup, "Failed to clean up repair settings");
                 }
                 return State::Failed {

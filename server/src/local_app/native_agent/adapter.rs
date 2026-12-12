@@ -288,7 +288,7 @@ async fn registered_model_alias_changes_without_rebuilding_http_router() -> Resu
     std::fs::write(
         &file,
         serde_json::to_vec(&serde_json::json!({
-            "sources":builtin_sources(),
+            "sources":crate::local_app::cursor_service::default_sources(),
             "native_aliases":{(alias):"GetDefaultModel", (families):"ModelQuery"}
         }))?,
     )?;

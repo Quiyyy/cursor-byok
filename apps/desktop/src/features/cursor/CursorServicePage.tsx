@@ -81,17 +81,17 @@ export function CursorServicePage() {
         lastStatus.current = next;
         setStatus(next);
         setStatusError("");
-        const changed = previous && (previous.activation?.id !== next.activation?.id ||
-          previous.activation?.state !== next.activation?.state);
+        const changed = previous && (previous.customized !== next.customized ||
+          previous.activation?.id !== next.activation?.id || previous.activation?.state !== next.activation?.state);
         if (changed) {
           setChecked(null);
           setSync(null);
-          setError("");
+          // A failed restore can clear the activation while the snapshot is still unreadable.
+          if (!next.selectionError || !previous.selectionError) setError("");
         }
         const harness = cursorStore.getSnapshot();
         if (!isSwitching(next.activation?.state) && !harness.operation && !harness.busy &&
-          (changed || (harness.cursorHarness?.service_pid ?? null) !== next.pid ||
-           (previous && previous.customized !== next.customized))) {
+          (changed || (harness.cursorHarness?.service_pid ?? null) !== next.pid)) {
           void cursorStore.refresh();
         }
       } catch (cause) {
@@ -158,7 +158,7 @@ export function CursorServicePage() {
   const busy = pending !== null || switching || Boolean(operation);
   const needsRecovery = !switching && Boolean(status?.recoveryPending || cursorHarness?.integration === "degraded");
   const customized = status?.customized;
-  const unavailable = statusError || (!cursorHarness && harnessError);
+  const unavailable = status?.selectionError || statusError || (!cursorHarness && harnessError);
   const headline = unavailable ? t("无法读取接管状态")
     : !status || !cursorHarness ? t("正在读取服务状态…")
     : pending === "activate" ? t("正在验证并应用…")
@@ -168,10 +168,10 @@ export function CursorServicePage() {
     : activation ? activationLabel(activation.state)
     : status.pendingActivation ? activationLabel("saved")
     : cursorHarness.integration === "enabled" ? t("接管已就绪") : t("接管已关闭");
-  const issue = unavailable || error || (failed && activation?.message);
+  const issue = error || unavailable || (failed && activation?.message);
   const working = switching || pending === "activate" || (!unavailable && (!status || !cursorHarness));
   const attention = Boolean(issue || needsRecovery || failed);
-  const canApply = status && cursorHarness && !needsRecovery && !busy;
+  const canApply = status && cursorHarness && !unavailable && !needsRecovery && !busy;
 
   return <>
     <PageActions>
@@ -192,18 +192,18 @@ export function CursorServicePage() {
             <div className={styles.tile}><svg viewBox="0 0 64 64"><use href={`${archIconUrl}#arch`} /></svg></div>
           </div>
           <h2 role="status">{headline}</h2>
-          {status && <div className={styles.meta}>
+          {status && customized !== null && <div className={styles.meta}>
             <span>{customized ? t("本地适配") : t("默认适配")}</span>
             {status.managedDriver && <span>{t("兼容驱动 {version}", { version: status.managedDriver.version })}</span>}
           </div>}
           {issue && <p className={styles.error} role="alert">{issue}</p>}
-          {activation?.state === "active" && !needsRecovery &&
+          {activation?.state === "active" && !unavailable && !needsRecovery &&
             <p>{t("如果修改了原生驱动，可能还需要重启 Cursor。")}</p>}
           <div className={styles.buttons}>
             <Button variant="primary" disabled={busy} onClick={() => void run("copy")}>{t("复制 Agent 指令")}</Button>
             <Button disabled={busy} onClick={() => void run("open")}>{t("打开服务源码")}</Button>
             {needsRecovery && <Button disabled={busy} onClick={() => void run("restore")}>{t("停止并恢复")}</Button>}
-            {unavailable && <Button disabled={busy} onClick={() => { setRetry(retry + 1); void cursorStore.refresh(); }}>{t("重试")}</Button>}
+            {unavailable && <Button disabled={busy} onClick={() => { setError(""); setRetry(retry + 1); void cursorStore.refresh(); }}>{t("重试")}</Button>}
           </div>
         </div>
         {expanded && <Card className={styles.manual} id={manual}>
@@ -222,7 +222,7 @@ export function CursorServicePage() {
                 <Icon icon={refreshLineIcon} />{pending === "sync" ? t("正在同步…") : t("同步默认更新")}
               </Button>
             </TooltipTrigger>}
-            {customized && <TooltipTrigger label={t("恢复 BYOK 随附的默认适配，保留工作目录中的源码。")}>
+            {(customized || status?.selectionError) && <TooltipTrigger label={t("恢复 BYOK 随附的默认适配，保留工作目录中的源码。")}>
               <Button variant="ghost" disabled={!canApply} onClick={() => void run("builtin")}>{t("恢复默认")}</Button>
             </TooltipTrigger>}
           </div>

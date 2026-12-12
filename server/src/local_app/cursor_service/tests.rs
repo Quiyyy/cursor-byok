@@ -17,13 +17,24 @@ async fn retiring_a_gateway_selection_cannot_enable_native_installation() {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
+        let exclusive = fs::File::options()
+            .read(true)
+            .share_mode(0)
+            .open(host.selection_file())
+            .unwrap();
+        assert!(host.load_on_startup(&store).await.unwrap().is_none());
+        assert!(!store.cursor_takeover_enabled().await.unwrap());
+        assert!(host.selected().is_err());
+        drop(exclusive);
+        store.set_cursor_takeover_enabled(true).await.unwrap();
+
         // Permit reads but deny renames, as when another process holds the file.
         let lock = fs::File::options()
             .read(true)
             .share_mode(1)
             .open(host.selection_file())
             .unwrap();
-        retire_gateway_snapshot(&store, &host.root).await.unwrap();
+        assert!(host.load_on_startup(&store).await.unwrap().is_none());
         assert!(!store.cursor_takeover_enabled().await.unwrap());
         assert!(Selection::load(&host.root).unwrap().is_none());
         drop(lock);
@@ -36,7 +47,7 @@ async fn retiring_a_gateway_selection_cannot_enable_native_installation() {
         assert!(host.save_verified(&native, &choice).is_err());
         assert_eq!(fs::read_to_string(host.selection_file()).unwrap(), saved);
     }
-    retire_gateway_snapshot(&store, &host.root).await.unwrap();
+    assert!(host.load_on_startup(&store).await.unwrap().is_none());
     assert!(!store.cursor_takeover_enabled().await.unwrap());
     assert!(!host.selection_file().exists());
     assert_eq!(
@@ -47,6 +58,35 @@ async fn retiring_a_gateway_selection_cannot_enable_native_installation() {
         .unwrap()
         .flatten()
         .any(|f| fs::read_to_string(f.path()).ok().as_ref() == Some(&saved)));
+}
+
+#[tokio::test]
+async fn invalid_saved_adapter_disables_only_takeover_and_preserves_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = ServiceHost::new(dir.path().join("service"));
+    let native = NativeAgent::in_directory(dir.path().join("app"), dir.path().to_owned());
+    let store = crate::store::Store::connect(&format!(
+        "sqlite://{}",
+        dir.path().join("test.db").display()
+    ))
+    .await
+    .unwrap();
+    for bytes in [
+        "{",
+        r#"{"sources":{},"native_aliases":{}}"#,
+        r#"{"sources":{"service.mjs":"user"},"native_aliases":null}"#,
+    ] {
+        store.set_cursor_takeover_enabled(true).await.unwrap();
+        atomic_file(&host.selection_file(), bytes.as_bytes()).unwrap();
+        assert!(host.load_on_startup(&store).await.unwrap().is_none());
+        assert!(!store.cursor_takeover_enabled().await.unwrap());
+        assert!(host.selected().is_err());
+        assert!(host.restore_default(&native).is_err());
+        let mut candidate = builtin();
+        candidate.sources.insert(ENTRY.into(), "// custom".into());
+        assert!(host.save_verified(&native, &candidate).is_err());
+        assert_eq!(fs::read_to_string(host.selection_file()).unwrap(), bytes);
+    }
 }
 
 #[tokio::test]

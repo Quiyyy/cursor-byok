@@ -2,6 +2,7 @@
 // Uses an isolated editor fixture without registering a proxy or trusting a certificate.
 import assert from 'node:assert/strict';
 import {execFile, spawn} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {once} from 'node:events';
 import fs from 'node:fs/promises';
 import {promisify} from 'node:util';
@@ -76,9 +77,24 @@ test('the CLI checks an editable native driver and only saves while takeover is 
   assert.equal(await cli('reference','driver/patch.mjs'),await fs.readFile(file('driver/patch.mjs'),'utf8'));
   assert.equal(JSON.parse(await cli('installation')).product.version,'1.2.3');
 
-  // The real driver must fail on an installation with no native extensions.
-  await fs.appendFile(file('driver/route.cjs'),'\n// local edit\n');
-  await assert.rejects(cli('check'), /Cursor native entry/);
+  // Simulate a BYOK upgrade. On Windows the CLI holds its working directory open.
+  const marker = file('.byok-workspace-defaults.json');
+  const stamps = JSON.parse(await fs.readFile(marker,'utf8'));
+  const original = await fs.readFile(file('service.mjs'),'utf8');
+  const locations = [workspace];
+  if (process.platform === 'win32') locations.push(path.join(path.dirname(workspace),'Workspace','driver'));
+  for (const cwd of locations) {
+    for (const name of ['service.mjs','obsolete.mjs']) {
+      await fs.writeFile(file(name),'// previous default');
+      stamps[name] = createHash('sha256').update('// previous default').digest('hex');
+    }
+    await fs.writeFile(marker,JSON.stringify(stamps));
+    // The CLI must reach the real preflight, even when its cwd is a subdirectory.
+    const script = path.relative(cwd,file('byok.cjs'));
+    await assert.rejects(exec(process.execPath, [script,'check'], {cwd,windowsHide:true,timeout:25000}), /Cursor native entry/);
+    assert.equal(await fs.readFile(file('service.mjs'),'utf8'),original);
+    assert.ok(!(await fs.readdir(workspace)).includes('obsolete.mjs'));
+  }
   assert.equal((await api(service)).customized,false);
 
   // Stand in for Cursor's private installation only. Exercise the real service,

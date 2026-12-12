@@ -3572,7 +3572,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 556,
+          "line": 557,
           "column": 23
         }
       ]
@@ -4233,7 +4233,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 546,
+          "line": 547,
           "column": 43
         }
       ]
@@ -4481,7 +4481,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 483,
+          "line": 484,
           "column": 21
         }
       ]
@@ -5800,7 +5800,7 @@
         {
           "file": "features/cursor/CursorServicePage.tsx",
           "line": 225,
-          "column": 51
+          "column": 79
         }
       ]
     },
@@ -6494,7 +6494,7 @@
         {
           "file": "features/cursor/CursorServicePage.tsx",
           "line": 206,
-          "column": 123
+          "column": 137
         },
         {
           "file": "features/models/CursorSettingsPage.tsx",
