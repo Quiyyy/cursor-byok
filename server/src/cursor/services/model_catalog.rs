@@ -105,10 +105,7 @@ pub(crate) async fn respond(
     } else if let Some(adapter) = &route.adapter {
         // Do not copy potentially large upstream catalogs across processes for
         // edits that only change an alias, an update URL or a default model.
-        adapter
-            .event(json!({"type":"modelAdapter","operation":"has-catalog-merge"}))
-            .await?
-            == true
+        adapter.has_catalog_merge().await?
     } else {
         false
     };

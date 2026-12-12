@@ -43,7 +43,7 @@ async function start(t) {
   await fs.writeFile(path.join(editor, 'product.json'), '{"version":"1.2.3","commit":"fixture"}');
   const env = {
     ...process.env, HOME:profile, USERPROFILE:profile, APPDATA:profile, LOCALAPPDATA:profile,
-    XDG_CONFIG_HOME:profile, CURSOR_APP_DIR:editor, CURSOR_BYOK_CURSOR_CONFIG_DIR:profile,
+    XDG_CONFIG_HOME:profile, CURSOR_APP_DIR:editor,
     CURSOR_BYOK_DATA_DIR:root, CURSOR_DATABASE_URL:'sqlite://' + path.join(root, 'test.db'),
     CURSOR_BYOK_SERVICE_NODE:process.execPath, CURSOR_LISTEN_ADDR:'127.0.0.1:0',
     CURSOR_CONSOLE_DIR:undefined, CURSOR_CONSOLE_PROXY:undefined,
@@ -94,6 +94,15 @@ test('Agent CLI drains a live stream and rolls back a failed start', {timeout:60
   assert.equal((await cli('reference','driver/patch.mjs')).stdout,
     await fs.readFile(path.join(path.dirname(draft),'driver','patch.mjs'),'utf8'));
   assert.equal(result(await cli('installation')).product.version,'1.2.3');
+  // The fixture lacks native extensions. A failed draft check must not install
+  // a persistent copy of the driver or change the selected version.
+  const routeFile = path.join(path.dirname(draft),'driver','route.cjs');
+  await fs.appendFile(routeFile, '\n// local edit\n');
+  const failed = await cli('check');
+  assert.notEqual(failed.code, 0);
+  assert.equal((await api(service)).customized, false);
+  const filesAfterCheck = await fs.readdir(path.join(root,'native-agent'));
+  assert.ok(!filesAfterCheck.includes('driver-code') && !filesAfterCheck.includes('driver-packages'));
   await fs.writeFile(draft, source('one'));
   assert.equal(result(await cli('activate')).activation.state, 'saved');
   assert.equal((await api(control+'/status')).integration, 'disabled');
@@ -172,5 +181,14 @@ test('Agent CLI drains a live stream and rolls back a failed start', {timeout:60
   assert.equal((await enable(false)).integration,'disabled');
   assert.equal((await enable(true)).integration,'enabled');
   assert.equal(await current(),'two');
+  await fs.writeFile(draft,source('deferred'));
+  await api(service,'POST','apply');
+  assert.equal((await api(service)).pendingActivation,true);
+  await enable(true);
+  assert.equal(await current(),'two');
+  await enable(false);
+  await enable(true);
+  assert.equal(await current(),'deferred');
+  assert.equal((await api(service)).pendingActivation,false);
   assert.equal((await enable(false)).integration,'disabled');
 });

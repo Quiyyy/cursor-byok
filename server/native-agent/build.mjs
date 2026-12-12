@@ -13,7 +13,7 @@ async function bundle(input, file) {
     input,
     platform: 'node',
     transform: {define: {__BYOK_QUICKJS_WASM__: JSON.stringify(quickjsWasm)}},
-    external: id => id.startsWith('node:'),
+    external: id => id.startsWith('node:') || id === './quickjs.bundle.mjs',
     treeshake: true
   });
   try {
@@ -53,7 +53,7 @@ async function bundle(input, file) {
   } finally { await build.close(); }
 }
 await bundle(path.join(root,'dependencies.mjs'),path.join(root,'vendor.bundle.mjs'));
-await bundle(path.join(root,'../cursor-service/runtime.mjs'),path.join(root,'../cursor-service/runtime.bundle.mjs'));
+await bundle(path.join(root,'../cursor-service/isolate.mjs'),path.join(root,'quickjs.bundle.mjs'));
 const notice = [...licenses].sort(([a], [b]) => a.localeCompare(b, 'en')).map(([name, text]) => `${name}\n${'='.repeat(name.length)}\n${text}\n`).join('\n');
 const licenseFile = path.join(root, 'THIRD_PARTY_LICENSES.txt');
 if (process.argv.includes('--check')) {

@@ -24,7 +24,7 @@ Cursor
 
 默认包为 Cursor 3.x 请求 `managedInstallation`。工作副本的 `driver/` 包含驱动清单、安装器、结构定位和原生桥接模块。驱动可独立修改，无需项目签发或重建桌面。驱动在本机 Node 环境或 Cursor 进程中执行，权限与当前用户相同。「仅验证」和「应用修改」都会运行候选驱动，请先审查源码。宿主为自定义驱动保存源码和依赖快照，记录实际安装的驱动身份，恢复时优先使用该版本读取备份。驱动 ABI 约定安装清单和备份格式。
 
-Agent 的默认操作见[工作副本指南](../server/cursor-service/AGENTS.md)，服务事件与模型接口见[适配接口参考](../server/native-agent/adapter/AGENTS.md)。MCP 模型目录仅作为[独立示例](../server/cursor-service/examples/mcp/README.md)维护。
+Agent 的默认操作见[工作副本指南](../server/cursor-service/AGENTS.md)，服务事件与模型接口见[适配接口参考](../server/native-agent/adapter/AGENTS.md)。
 
 ## 目录职责
 
@@ -37,7 +37,7 @@ server/
 │   ├── byok.cjs                 # 供工作副本调用管理 API 的本地命令
 │   ├── byok-package.json        # 包声明与宿主资源
 │   ├── service.mjs              # 默认服务事件与选模协商
-│   └── runtime.bundle.mjs       # 随附服务运行器
+│   └── runtime.mjs              # 随附服务运行器
 ├── native-agent/
 │   ├── adapter/                 # 模型菜单与 RPC、结构识别和更新元数据
 │   ├── driver.json              # 原生驱动版本和安装文件清单
@@ -49,6 +49,7 @@ server/
 │   ├── workbench.test.mjs       # 默认模型初始化及已有对话隔离回归
 │   ├── workbench.fixture.mjs    # 新窗口和对话创建的可移植测试夹具
 │   ├── build.mjs                # 生成驱动依赖、服务运行器及依赖许可
+│   ├── quickjs.bundle.mjs       # 服务与驱动共用的模块加载器
 │   └── vendor.bundle.mjs        # 驱动依赖和内置适配
 ├── src/
 │   ├── app.rs                   # 统一创建依赖、启动恢复与服务生命周期

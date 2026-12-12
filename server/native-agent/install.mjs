@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import Module, { createRequire } from 'node:module';
 import { BundlePatch, UnsupportedOptionalBoundary } from './bundle-patch.mjs';
 import { patchAgentHost, patchLocalRuntime } from './patch.mjs';
-import { buildCatalog, validateWireMessage } from './catalog.mjs';
+import { buildCatalog } from './catalog.mjs';
 import { loadCursorAdapter } from './adapter-runtime.mjs';
 import {hasDiscoveredModel} from './route.cjs';
 import {compileStructureFeatures} from './structure-features.mjs';
@@ -179,11 +179,8 @@ async function checkEntries(app, directory, readEntry, adapter, reportLayouts = 
     if (!hasDiscoveredModel(metadata,model.id,adapter.modelDiscoveryLists)) throw Error('Native provider discovery did not return the fixture model; check providerCatalog and modelDiscoveryLists');
     const models = [{...model, cursorId:'byok:check', source:'BYOK check', supportsVision:false,
       extendedCapabilitiesDetected:true, reasoningEfforts:[], supportsFast:false}];
-    const catalog = buildCatalog(native, models, adapter);
-    checkModelQueries(adapter, models);
-    checkCatalogMerges(adapter, catalog.replies);
+    buildCatalog(native, models, adapter);
     const details = native.__byokCreateModelDetails(model.id);
-    if (!catalog.available[0] || !catalog.usable[0]) throw Error('Native model serialization check failed');
     const Client = native.__byokLocalAgentClient();
     const client = new Client({localProvider:{kind:'http',endpoints:[{baseUrl:'http://127.0.0.1:1/v1',apiKey:'fixture'}]}, defaultModel:details, availableModels:()=>[details], privacyMode:2, customHeaders:{}, maxRetries:10, enableSmartModeClassifier:true});
     if (typeof client.run !== 'function') throw Error('Native client Run entry is unavailable');
@@ -313,115 +310,71 @@ export function install(appPath, directory, restore = false, revision, adapter =
     ...manifest
   };
 }
-function defaultModelReply(adapter, sample) {
-  const bytes = adapter.encodeDefaultModelReply(sample);
-  validateReply(bytes, 'encodeDefaultModelReply', sample.request?.path ?? sample.method);
-  return bytes;
-}
-
-function validateReply(bytes, name, path) {
-  try {
-    if (!Array.isArray(bytes) || bytes.some(byte => !Number.isInteger(byte) || byte < 0 || byte > 255)) {
-      throw Error('expected a byte array');
-    }
-    if (name === 'mergeCatalogReply' && !bytes.length) throw Error('empty catalog');
-    validateWireMessage(Buffer.from(bytes));
-  } catch (e) {
-    throw Error(`${name} for ${path}: ${e.message}`);
-  }
-}
-
-function pathsFor(adapter, method, defaults) {
-  const paths = new Set(defaults);
-  for (const [path, target] of Object.entries(adapter.modelRpcAliases ?? {})) {
-    if (target === method) paths.add(path);
-  }
-  return paths;
-}
-
+// Explicit diagnostics only. An adapter can require the actual request bytes.
 export function defaultModelSamples(adapter, samples) {
-  return samples.flatMap(sample => Array.from(pathsFor(adapter, sample.method, [sample.request.path]), path => {
-    const row = {...sample, request:{...sample.request, path}};
-    return {...row, encoded:defaultModelReply(adapter, row)};
-  }));
-}
-
-export function checkModelQueries(adapter, configured) {
-  for (const path of pathsFor(adapter,'ModelQuery',[])) {
-    if (!adapter.modelQuery) throw Error(`Missing modelQuery() for ${path}`);
-    for (const models of [configured, []]) {
-      const bytes = adapter.modelQuery({request:{path,payload:[]}, models});
-      validateReply(bytes, 'modelQuery', path);
+  const aliases = Object.entries(adapter.modelRpcAliases);
+  return samples.flatMap(sample => {
+    const paths = new Set([sample.request.path]);
+    for (const [path, method] of aliases) {
+      if (method === sample.method) paths.add(path);
     }
-  }
-}
-
-export function checkCatalogMerges(adapter, replies) {
-  if (!adapter.mergeCatalogReply) return;
-  for (const [method, key, paths] of [
-    ['AvailableModels', 'available', ['/aiserver.v1.AiService/AvailableModels']],
-    ['GetUsableModels', 'usable', ['/agent.v1.AgentService/GetUsableModels','/aiserver.v1.AiService/GetUsableModels']],
-  ]) {
-    const local = [...Buffer.from(replies[key], 'base64')];
-    for (const path of pathsFor(adapter, method, paths)) {
-      for (const upstream of [[], local]) {
-        const bytes = adapter.mergeCatalogReply({method,request:{path,payload:[]},local,upstream});
-        validateReply(bytes, 'mergeCatalogReply', path);
-      }
-    }
-  }
+    return Array.from(paths, path => {
+      const row = {...sample, request:{...sample.request, path}};
+      return {...row, encoded:adapter.encodeDefaultModelReply(row)};
+    });
+  });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [app, directory, mode, revision] = process.argv.slice(2);
   let adapter = builtin;
   try {
-    const mode = process.argv[4];
-    const input = process.argv.includes('--adapter-stdin') ? JSON.parse(fs.readFileSync(0, 'utf8')) : undefined;
+    const stdin = () => JSON.parse(fs.readFileSync(0, 'utf8'));
+    const input = process.argv.includes('--adapter-stdin') ? stdin() : undefined;
+    const payload = () => input ? input.payload : stdin();
     if (input && mode !== 'inspect-structure') adapter = await loadCursorAdapter(input.source);
     if (mode === 'inspect-structure' || mode === 'inspect-draft-structure') {
-      console.log(JSON.stringify(inspectStructure(process.argv[2], process.argv[3], adapter)));
+      console.log(JSON.stringify(inspectStructure(app, directory, adapter)));
     } else if (mode === 'default-model-request-fields') {
       console.log(JSON.stringify(adapter.defaultModelRequestFields));
     } else if (mode === 'default-model-reply') {
-      console.log(JSON.stringify(defaultModelReply(adapter, input.payload)));
+      console.log(JSON.stringify(adapter.encodeDefaultModelReply(payload())));
     } else if (mode === 'default-model-samples') {
-      console.log(JSON.stringify(defaultModelSamples(adapter, input.payload)));
+      console.log(JSON.stringify(defaultModelSamples(adapter, payload())));
     } else if (mode === 'update-request') {
-      console.log(JSON.stringify(adapter.updateRequest(input ? input.payload : JSON.parse(fs.readFileSync(0, 'utf8')))));
+      console.log(JSON.stringify(adapter.updateRequest(payload())));
     } else if (mode === 'update-metadata') {
-      const metadata = input ? input.payload : JSON.parse(fs.readFileSync(0, 'utf8'));
-      console.log(JSON.stringify(adapter.readUpdate(metadata)));
-    } else if (mode === 'check-adapter') {
-      const payload = input?.payload;
-      const defaultModelSamplesResult = defaultModelSamples(adapter, payload?.samples ?? payload ?? []);
-      const candidate = payload?.providerCatalog === undefined ? adapter : {...adapter, providerCatalog:()=>payload.providerCatalog};
-      const native = await checkWorkingCopy(process.argv[2], process.argv[3], candidate);
-      console.log(JSON.stringify({...native, updateRequest:adapter.updateRequest({version:native.version}), defaultModelSamples:defaultModelSamplesResult, modelRpcAliases:adapter.modelRpcAliases, defaultModelRequestFields:adapter.defaultModelRequestFields}));
-    } else if (mode === 'check') {
-      const payload = input ? input.payload : process.argv.includes('--catalog-stdin') ? JSON.parse(fs.readFileSync(0, 'utf8')) : null;
-      const candidate = payload?.providerCatalog === undefined ? adapter : {...adapter, providerCatalog:()=>payload.providerCatalog};
-      console.log(JSON.stringify(await check(process.argv[2], process.argv[3], new Map(), candidate)));
-    } else if (process.argv[4] === 'verify') {
-      console.log(JSON.stringify(verify(process.argv[2], process.argv[3])));
-    } else if (['recheck', 'verify-active'].includes(process.argv[4])) {
-      console.log(JSON.stringify(await recheck(process.argv[2], process.argv[3], process.argv[4] === 'recheck', adapter)));
-    } else if (mode === 'catalog' || mode === 'catalog-replies') {
+      console.log(JSON.stringify(adapter.readUpdate(payload())));
+    } else if (mode === 'check-adapter' || mode === 'check') {
+      const catalog = process.argv.includes('--catalog-stdin') ? stdin().providerCatalog : input?.payload?.providerCatalog;
+      const candidate = catalog === undefined ? adapter : {...adapter, providerCatalog:()=>catalog};
+      if (mode === 'check') {
+        console.log(JSON.stringify(await check(app, directory, new Map(), candidate)));
+      } else {
+        const native = await checkWorkingCopy(app, directory, candidate);
+        console.log(JSON.stringify({...native, updateRequest:adapter.updateRequest({version:native.version}),
+          modelRpcAliases:adapter.modelRpcAliases, defaultModelRequestFields:adapter.defaultModelRequestFields}));
+      }
+    } else if (mode === 'verify') {
+      console.log(JSON.stringify(verify(app, directory)));
+    } else if (mode === 'recheck' || mode === 'verify-active') {
+      console.log(JSON.stringify(await recheck(app, directory, mode === 'recheck', adapter)));
+    } else if (mode === 'catalog-replies') {
       // The exported native picker factory owns effort choices and model-family defaults.
-      const models = input ? input.payload : JSON.parse(fs.readFileSync(0, 'utf8'));
+      const models = payload();
       const original = Module._load;
       Module._load = function (id, ...args) {
         return id === 'vscode' ? {} : original.call(this, id, ...args);
       };
-      const library = createRequire(import.meta.url)(path.join(process.argv[2], baseFiles[1]));
-      const catalog = buildCatalog(library, models, adapter);
-      console.log(JSON.stringify(mode === 'catalog-replies' ? catalog.replies : catalog));
+      const library = createRequire(import.meta.url)(path.join(app, baseFiles[1]));
+      console.log(JSON.stringify(buildCatalog(library, models, adapter)));
     } else if (mode === undefined || mode === 'restore' || mode === 'install') {
-      console.log(JSON.stringify(install(process.argv[2], process.argv[3], mode === 'restore', process.argv[5], adapter)));
+      console.log(JSON.stringify(install(app, directory, mode === 'restore', revision, adapter)));
     } else throw Error(`Unknown native installer command: ${mode}`);
   } catch (error) {
     console.error(error.message);
     // Cache a completed incompatibility check. Filesystem and process errors can be retried.
-    const checking = ['verify-active', 'recheck'].includes(process.argv[4]);
+    const checking = mode === 'verify-active' || mode === 'recheck';
     process.exitCode = checking && (!error.code || error.code === 'BABEL_PARSER_SYNTAX_ERROR') ? 2 : 1;
   } finally {
     adapter.dispose?.();

@@ -67,7 +67,7 @@ fn sample(method: &str, value: &impl Serialize, original: &[u8], request: &Model
     json!({"method":method, "value":value, "original":original,"request":request})
 }
 
-pub(crate) fn preflight_samples() -> Vec<Value> {
+pub(crate) fn diagnostic_samples() -> Vec<Value> {
     fn make(method: &str, msg: impl Message + Serialize) -> Value {
         let service = if method == NEW_CHAT {
             "agent.v1.AgentService"

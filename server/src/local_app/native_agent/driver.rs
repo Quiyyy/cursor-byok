@@ -12,6 +12,7 @@ use std::{
 };
 
 type Sources = BTreeMap<String, String>;
+const LOADER: &str = "quickjs.bundle.mjs";
 const VENDOR: &str = "vendor.bundle.mjs";
 const NOTICES: &str = "THIRD_PARTY_LICENSES.txt";
 
@@ -91,6 +92,9 @@ pub(super) fn numbered(name: &str) -> bool {
 struct Snapshot {
     sources: Sources,
     vendor: String,
+    // Snapshots keep their original dependencies for installation recovery.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    loader: String,
     notices: String,
 }
 
@@ -126,6 +130,7 @@ impl Driver {
         name == "driver.json"
             || ((name.ends_with(".mjs") || name.ends_with(".cjs"))
                 && !name.eq_ignore_ascii_case(VENDOR)
+                && !name.eq_ignore_ascii_case(LOADER)
                 && name
                     .bytes()
                     .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c)))
@@ -134,6 +139,7 @@ impl Driver {
     fn from_sources(sources: Sources) -> Result<Arc<Self>> {
         Self::from_snapshot(Snapshot {
             sources,
+            loader: super::super::QUICKJS.to_owned(),
             vendor: include_str!("../../../native-agent/vendor.bundle.mjs").to_owned(),
             notices: include_str!("../../../native-agent/THIRD_PARTY_LICENSES.txt").to_owned(),
         })
@@ -230,15 +236,22 @@ impl Driver {
         if !read_only {
             fs::create_dir_all(&root)?;
         }
+        self.executable_in(&root, read_only)
+    }
+    pub(super) fn executable_in(&self, root: &Path, read_only: bool) -> Result<PathBuf> {
         let files = self
             .sources()
             .iter()
             .map(|(name, text)| (name.as_str(), text))
             .chain([
                 (VENDOR, &self.snapshot.vendor),
+                (LOADER, &self.snapshot.loader),
                 (NOTICES, &self.snapshot.notices),
             ]);
         for (name, text) in files {
+            if name == LOADER && text.is_empty() {
+                continue;
+            }
             let path = root.join(name);
             if read_only {
                 if fs::read(path)? != text.as_bytes() {
@@ -327,6 +340,7 @@ mod tests {
         let script = reloaded.executable(data.path(), false).unwrap();
         let root = script.parent().unwrap();
         assert!(root.join(VENDOR).is_file());
+        assert!(root.join(LOADER).is_file());
         assert!(root.join(NOTICES).is_file());
         assert_eq!(fs::read_to_string(root.join("route.cjs")).unwrap(), bridge);
         assert_eq!(

@@ -42,7 +42,7 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 node server/native-agent/build.mjs --check
-node --test server/native-agent/*.test.mjs server/cursor-service/*.test.mjs server/cursor-service/examples/mcp/*.test.mjs
+node --test server/native-agent/*.test.mjs server/cursor-service/*.test.mjs
 deno test --config server/plugins/build-in/grok-auth/deno.json server/plugins/build-in/grok-auth/
 deno test --config server/plugins/build-in/codex-auth/deno.json server/plugins/build-in/codex-auth/
 deno test --config server/plugins/build-in/chatgpt-auth/deno.json server/plugins/build-in/chatgpt-auth/
@@ -76,81 +76,21 @@ CI 包含前端类型与生产构建检查、Linux Rust 检查和测试、Window
 | 模型菜单、模型 RPC、更新请求与响应、结构识别 | `cursor-adapter.mjs`、`model-picker.mjs`、`structure.mjs` | [适配接口](server/native-agent/adapter/AGENTS.md) |
 | 安装清单、原生入口、控制、搜索、路由和还原 | `driver/` 中的清单及 JS 模块 | [原生驱动](server/native-agent/README.md) |
 
-维护项目随附版本时，`server/native-agent/driver.json` 描述驱动和安装文件范围。修改默认适配、运行器或依赖后执行 `node server/native-agent/build.mjs`，再运行上面的检查。生成的 `vendor.bundle.mjs` 包含依赖和内置适配，`runtime.bundle.mjs` 是独立服务运行器。驱动模块随二进制文件以源码提供。依赖许可见[第三方说明](./docs/THIRD_PARTY.md#cursor-原生运行时与入口安装器)。
+维护项目随附版本时，`server/native-agent/driver.json` 描述驱动和安装文件范围。修改默认适配、模块加载器或依赖后执行 `node server/native-agent/build.mjs`，再运行上面的检查。生成的 `vendor.bundle.mjs` 包含驱动依赖和内置适配，`quickjs.bundle.mjs` 提供服务与驱动共用的模块加载器。服务运行器和驱动模块随二进制文件以源码提供。依赖许可见[第三方说明](./docs/THIRD_PARTY.md#cursor-原生运行时与入口安装器)。
 
 ### Agent 自动应用回归
 
 在仓库根目录运行 `cargo build --locked -p cursor-server --bin cursor-server`，将 `CURSOR_BYOK_TEST_SERVER` 设为产出的服务端可执行文件路径，再运行 `node --test server/cursor-service/acceptance/activate.mjs`。测试使用隔离模型网关，覆盖关闭时仅保存、等待流式响应结束、切换成功和失败回滚。无需安装 Cursor。
 
-### 原生接管服务盲测
+### 原生接管回归
 
-冻结桌面和服务端的原生对话验收需要 Windows、Cursor 3.30.8 原始构建和桌面依赖。从仓库根目录运行以下命令。把示例路径换成原始安装副本的 `resources/app`，示例使用默认 Cargo 输出目录。
-
-```powershell
-$env:CURSOR_3308_APP = 'D:/fixtures/Cursor-3.30.8/resources/app'
-cargo build -p cursor-server --bin cursor-server --locked
-$hostTest = cargo test -p cursor-server --lib --no-run --locked --message-format=json |
-  ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.profile.test -and $_.executable } |
-  Select-Object -Last 1 -ExpandProperty executable
-npm --prefix apps/desktop run tauri:build -- --debug --no-bundle --config "$(Resolve-Path server/cursor-service/acceptance/tauri.json)"
-$kit = Join-Path $env:TEMP ("byok-native-accept-" + [guid]::NewGuid())
-node server/cursor-service/acceptance/desktop.mjs prepare $kit ./target/debug/cursor-byok-desktop.exe ./target/debug/cursor-server.exe $hostTest $env:CURSOR_3308_APP
-```
-
-`prepare` 验证原构建可以选模和对话，再同时改变测试副本的目录工厂和模型发现响应格式，要求旧工作副本失效。交给独立 Agent 的材料在 `$kit/exercise`。从这个目录执行 `probe.ps1 check`、`trial` 和 `old`，分别验证预检、新构建和旧构建。两轮回复来自回环 SSE 提供商，经 Cursor 原生 Runtime 输出。维护者可执行 `node server/cursor-service/acceptance/desktop.mjs recover $kit`，在对话后中断测试宿主，由冻结桌面端的管理接口停用，再逐文件比对。结果见 `events.jsonl` 和 `frozen.json`。
-
-模拟客户端还会更改发现函数的导出名、两种目录 RPC 的消息外层，并按请求中嵌套的版本号读取默认模型。验收会交替发送两个版本的请求，以检查响应缓存。执行 `node server/cursor-service/acceptance/desktop.mjs controls $kit` 可分别撤回模型菜单工厂名、发现函数名和发现响应的修复，核对预检报错。修复通过后，`node server/cursor-service/acceptance/desktop.mjs workflow $kit` 会在冻结的桌面页面点击「恢复默认」和「应用修改」，核对生效状态及工作副本内容。
-
-要验证以前交付的源码，将 `BYOK_TEST_ADAPTER_WORKSPACE` 指向旧工作目录，再运行 `node server/cursor-service/acceptance/desktop.mjs old $kit`。该次会使用原始 Cursor 构建和旧源码，并以 `legacy` 记录结果。测试只读取指定目录；下一次 `trial` 会重新应用本轮 Agent 的草稿。
-
-`$kit/exercise` 下的 `probe.ps1 sample` 可查看嵌套菜单版本请求的诊断样例。维护者在修复通过后可执行 `node server/cursor-service/acceptance/desktop.mjs compat $kit`，从旧适配 API 应用、从服务 API 恢复，再交换入口，核对两者指向同一个工作目录和生效快照。
-
-### 独立更新本地驱动
-
-复用上一节的 Windows 隔离构建和 `$hostTest`，新建另一套验收目录。脚本在模拟更新后修改工作副本中的 `driver/route.cjs`，验证驱动修改、原生对话与安装还原。两步之间保持桌面、服务端和测试宿主不变。
+在 Windows 仓库根目录运行以下命令，传入未修改的 Cursor 安装副本中的 `resources/app`。
 
 ```powershell
-$kit = Join-Path $env:TEMP ("byok-native-accept-driver-" + [guid]::NewGuid())
-node server/cursor-service/acceptance/desktop.mjs driver-prepare $kit ./target/debug/cursor-byok-desktop.exe ./target/debug/cursor-server.exe $hostTest $env:CURSOR_3308_APP
-node server/cursor-service/acceptance/desktop.mjs driver-update $kit
+node server/cursor-service/acceptance/native.mjs D:/fixtures/Cursor/resources/app
 ```
 
-### 接管包独立协议回归
-
-使用同一个隔离 Tauri 构建及 `cursor-server.exe`，从 Cursor 3.30.8 的原始资源创建独立目录。此场景通过完整桌面启停，省去 Rust 测试宿主。
-
-```powershell
-$kit = Join-Path $env:TEMP ("byok-native-accept-flow-" + [guid]::NewGuid())
-node server/cursor-service/acceptance/desktop.mjs flow-prepare $kit ./target/debug/cursor-byok-desktop.exe ./target/debug/cursor-server.exe $env:CURSOR_3308_APP
-```
-
-将 `$kit/exercise` 交给独立 Agent。它只编辑服务工作副本，根据公开安装贡献点和 `observations.json` 实现客户端的多步握手。黑盒 `probe.ps1 inspect`、`check`、`trial` 分别读取安装清单、预检和执行全流程。夹具没有旧 Host 或 Workbench；选单协议是模拟的，模型消息通过未修改的 Cursor Runtime 和回环提供商实际传输。测试核对宿主重启、停用、授权失效，以及编辑器文件和用户设置的一致性。
-
-### 历史安装布局回归
-
-独立 Agent 的结构识别回归使用 Windows Cursor 3.28.7 和 3.30.8 的原始安装目录。指定两个 `resources/app` 目录后运行以下命令。测试核对版本和 commit，在临时副本执行旧规则失败、新规则通过、安装、目录生成和还原。验证自己的修复时设置 `BYOK_TEST_ADAPTER_WORKSPACE` 指向已编辑的工作副本；省略时使用仓库内置源码。
-
-```powershell
-$env:CURSOR_3287_APP = 'D:/fixtures/Cursor-3.28.7/resources/app'
-$env:CURSOR_3308_APP = 'D:/fixtures/Cursor-3.30.8/resources/app'
-node --test server/native-agent/acceptance/historical-layouts.mjs
-```
-
-### 联合改名盲测
-
-从仓库根目录构建 `cursor-server` 后，给验收脚本提供 3.30.8 原始安装目录和本次构建的服务端。脚本在新目录保存固定的可执行文件，复制测试所需的 Cursor 文件，并给 Host 控制字段、Workbench 的拓扑属性和查询方法、模拟客户端的模型 RPC 改名。改名前要求原工作副本通过；改名后要求旧预检失败并且新路径取不到配置的默认模型。
-
-```powershell
-$kit = Join-Path $env:TEMP ("byok-joint-" + [guid]::NewGuid())
-cargo build -p cursor-server --bin cursor-server --locked
-node server/native-agent/acceptance/joint-rename.mjs prepare $kit $env:CURSOR_3308_APP ./target/debug/cursor-server.exe
-```
-
-将 `$kit/exercise` 交给独立测试者，只提供工作副本、客户端观测和黑盒 `probe.ps1`。依次用 `check`、`rpc` 确认原始失败，使用 `inspect` 查看草稿匹配计数。修改工作副本后，重跑 `check`，执行 `apply`，再用 `rpc` 验证新服务进程返回的默认模型 ID。执行期间不要重编 BYOK。完成后由维护者核对安装、原生模型目录和还原：
-
-```powershell
-node server/native-agent/acceptance/joint-rename.mjs verify $kit
-```
+脚本在临时目录复制需要的文件，启动隔离的 Rust 测试宿主，修改工作副本中的驱动与模型 RPC，执行 `node byok.cjs activate`。随后模拟目录生成失败，回滚后使用本机 Cursor Runtime 和回环提供商验证选模、两轮对话及历史保留，最后停用接管并逐项比对原始文件。该测试不涉及 IDE 窗口、系统证书或真实账号。
 
 ### Windows 版本管理
 

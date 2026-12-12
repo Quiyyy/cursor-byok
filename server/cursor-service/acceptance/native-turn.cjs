@@ -1,5 +1,5 @@
-// Acceptance client for Cursor 3.30.8's registered local runtime. Only the editor
-// registration, empty workspace context, blob storage and interaction sink are fixtures.
+// Exercise the installed Cursor runtime against a loopback model, without an IDE window.
+const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const Module = require('node:module');
@@ -34,6 +34,72 @@ function fields(input) {
   return result;
 }
 
+async function activateDraft(origin, assets, port) {
+  const api = async (route, body, method='POST') => {
+    const response = await fetch(origin + '/__byok-api__/api' + route, {
+      method, headers:{'content-type':'application/json'}, body:JSON.stringify(body)
+    });
+    assert.ok(response.ok, route + ' ' + response.status);
+    if (response.status !== 204) return response.json();
+  };
+  const base = 'http://127.0.0.1:' + port;
+  await api('/settings/proxy', {mode:'custom',address:base,auth_enabled:false,username:''}, 'PUT');
+  await api('/models', {models:['gpt-5.4-mini','gpt-5.4'].map((id,i)=>({
+    type:'openai',model_id:id,display_name:i?'Acceptance choice':'Acceptance alternate',
+    openai_endpoint:'/v1/chat/completions', base_url:base+'/v1', api_key:'fixture', tooltip_data:'fixture'
+  }))});
+  const cwd = await api('/harness/cursor/service/workspace', null);
+  const real = file => path.toNamespacedPath(fs.realpathSync(file));
+  assert.equal(real(cwd),real(path.join(assets,'service/workspace')));
+  fs.appendFileSync(path.join(cwd,'cursor-adapter.mjs'), `
+    modelRpcAliases['/editor.v3.ModelIndex/Count'] = 'ModelQuery';
+    export function modelQuery({request,models}) {
+      if (!request.payload.length) throw Error('missing query');
+      return [8,models.length];
+    }
+  `);
+  fs.appendFileSync(path.join(cwd,'driver/route.cjs'), '\nmodule.exports.testRevision = 2;\n');
+  const activate = success => {
+    const {status,stdout,stderr} = require('node:child_process').spawnSync(
+      process.execPath, ['byok.cjs','activate'], {cwd,windowsHide:true,encoding:'utf8',timeout:45000});
+    assert.equal(status,success ? 0 : 1,stderr || stdout);
+    return JSON.parse(stdout);
+  };
+  const active = activate(true);
+  assert.equal(active.activation.state,'active');
+
+  // Fail only after the new installation is in place. The following conversation
+  // must still use the previously selected driver, including its edited route.
+  const entry = path.join(cwd,'driver/install.mjs');
+  const broken = "if (process.argv[4] === 'catalog-replies') throw Error('failed catalog');\n" + fs.readFileSync(entry,'utf8');
+  fs.writeFileSync(entry,broken);
+  const rollback = activate(false);
+  assert.equal(rollback.activation.state,'rolledBack');
+  assert.match(rollback.activation.message,/failed catalog/);
+  assert.equal(rollback.pid,active.pid);
+  assert.equal(fs.readFileSync(entry,'utf8'),broken);
+}
+
+function loopback(calls) {
+  const server = require('node:http').createServer(async (req,res)=>{
+    if(req.url!=='/v1/chat/completions' || req.headers.authorization!=='Bearer fixture') {
+      res.writeHead(400).end(); return;
+    }
+    const {model,messages} = await require('node:stream/consumers').json(req);
+    assert.equal(model,'gpt-5.4');
+    const answer = crypto.randomUUID();
+    calls.push({messages,answer});
+    res.writeHead(200,{'content-type':'text/event-stream'});
+    for (const [delta,finish_reason] of [[{role:'assistant',content:answer},null],[{},'stop']]) {
+      const chunk={id:'test',object:'chat.completion.chunk',model,created:1,choices:[{index:0,delta,finish_reason}]};
+      res.write('data: '+JSON.stringify(chunk)+'\n\n');
+    }
+    res.end('data: [DONE]\n\n');
+  });
+  server.on('connect',(_request,socket)=>socket.end('HTTP/1.1 502 Local fixture only\r\nConnection: close\r\n\r\n'));
+  return server;
+}
+
 async function openManagedModel(extension,origin,assets) {
   const rpc=async (name,body=new Uint8Array())=>{
     const response=await fetch(origin+name,{method:'POST',headers:{'content-type':'application/proto'},body});
@@ -42,22 +108,10 @@ async function openManagedModel(extension,origin,assets) {
   };
   // Read the same two model RPCs used by the Workbench. Decode usable rows
   // using the actual ModelDetails type from the installed extension.
-  const updated=extension.__byokPickerExport==='compilePickerModelRows';
-  const catalog=async path=>{
-    const reply=await rpc(path);
-    if(!updated)return reply;
-    const envelope=reply.find(([tag])=>tag===13);
-    assert.ok(envelope,'updated model query requires a catalog in field 13');
-    return fields(envelope[1]);
-  };
-  const available=await catalog('/aiserver.v1.AiService/AvailableModels');
-  const usable=await catalog('/agent.v1.AgentService/GetUsableModels');
-  // The simulated client knows its own picker ABI; the tested adapter must
-  // produce valid menu bytes independently on the server side.
-  const schemaModel={id:'gpt-5.4', displayName:'Schema probe'};
-  const schemaRow=updated
-    ? extension.__byokModelCatalog({candidates:[schemaModel]},{surface:'composer'}).menu.entries[0]
-    : extension.__byokModelCatalog([schemaModel])[0];
+  assert.deepEqual(await rpc('/editor.v3.ModelIndex/Count',field(1,1)),[[1,2]]);
+  const available=await rpc('/aiserver.v1.AiService/AvailableModels');
+  const usable=await rpc('/agent.v1.AgentService/GetUsableModels');
+  const schemaRow=extension.__byokModelCatalog([{id:'gpt-5.4',displayName:'Schema probe'}])[0];
   const menu=available.filter(([n])=>n===2).map(([,b])=>schemaRow.constructor.fromBinary(b).toJson());
   const offered=menu.filter(row=>row.clientDisplayName==='Acceptance choice');
   assert.equal(offered.length,1,'Expected one native menu entry with the selected label');
@@ -73,16 +127,13 @@ async function openManagedModel(extension,origin,assets) {
   const response=await fetch(origin+'/__byok-api__/api/settings/cursor-model',{method:'PUT',headers:{'content-type':'application/json'},
     body:JSON.stringify({model_id:details.modelId.slice(5)})});
   assert.equal(response.status,200);
-  for(const revision of updated?[2,1,2]:[1]){
-    const defaults=await rpc('/aiserver.v1.AiService/GetDefaultModel',updated?field(5,field(1,revision)):undefined);
-    const tag=revision===2?18:1;
-    assert.ok(defaults.some(([n,b])=>n===tag && b.toString()===details.modelId),'selection did not round-trip for menu revision '+revision);
-    if(revision===1)assert.ok(!defaults.some(([n])=>n===18),'old revision received a cached new response');
-  }
+  const defaults=await rpc('/aiserver.v1.AiService/GetDefaultModel');
+  assert.ok(defaults.some(([n,b])=>n===1 && b.toString()===details.modelId));
   const installs=path.join(assets,'installations');
-  const owner=JSON.parse(require('node:fs').readFileSync(path.join(installs,require('node:fs').readdirSync(installs)[0],'driver-owner.json'),'utf8'));
-  const route=require(path.join(assets,'driver-code',owner.sha256,'route.cjs')).route;
-  return {id:details.modelId,model:'gpt-5.4',count:rows.length,async openTurn(signal,conversationId,generationUUID){
+  const owner=JSON.parse(fs.readFileSync(path.join(installs,fs.readdirSync(installs)[0],'driver-owner.json'),'utf8'));
+  const {route,testRevision}=require(path.join(assets,'driver-code',owner.sha256,'route.cjs'));
+  assert.equal(testRevision,2);
+  return {async openTurn(signal,conversationId,generationUUID){
     const routed=await route({ctx:{signal},modelDetails:details,runOptions:{conversationId,generationUUID}},
       ()=>extension,()=>2,undefined,path.join(assets,'connection.json'));
     assert.equal(routed.details.modelId,'gpt-5.4');
@@ -92,9 +143,11 @@ async function openManagedModel(extension,origin,assets) {
 }
 
 async function main(){
-  const [root,address,mode]=process.argv.slice(2),origin='http://'+address;
+  const [root,address]=process.argv.slice(2),origin='http://'+address;
   assert.equal(new URL(origin).hostname,'127.0.0.1');
-  const flow=mode==='exchange';
+  const calls=[], server=loopback(calls);
+  server.listen(0,'127.0.0.1');
+  await require('node:events').once(server,'listening');
   const app=path.join(root,'editor/resources/app'), assets=path.join(root,'data/native-agent');
   const originalLoad=Module._load, originalFetch=global.fetch;
   let provider;
@@ -110,11 +163,12 @@ async function main(){
     return originalFetch(resource,...args);
   };
   try{
-    const extension=require(path.join(app,flow?'extensions/fixture-model-client/dist/main.js':'extensions/cursor-local-agent-runtime/dist/main.js'));
+    await activateDraft(origin,assets,server.address().port);
+    const extension=require(path.join(app,'extensions/cursor-local-agent-runtime/dist/main.js'));
     await extension.activate({subscriptions:[]});
     assert.equal(typeof provider?.runLocalAgent,'function');
-    const selection=flow ? await require('./flow-client.cjs').openModel(root,origin,field) : await openManagedModel(extension,origin,assets);
-    const conversationId=crypto.randomUUID(), blobs=new Map(), prompts=[], answers=[],checkpointSizes=[];
+    const selection=await openManagedModel(extension,origin,assets);
+    const conversationId=crypto.randomUUID(), blobs=new Map(), prompts=[], answers=[];
     let state=Buffer.alloc(0);
     for(let i=0;i<2;i++){
       const prompt=(i?'Continue ':'Question ')+crypto.randomUUID(), generationUUID=crypto.randomUUID();
@@ -146,9 +200,17 @@ async function main(){
         },
       },signal);
       assert.ok(state.length>0 && deltas.length>0,'Missing native checkpoint or reply');
-      prompts.push(prompt); answers.push(deltas.join('')); checkpointSizes.push(state.length);
+      prompts.push(prompt); answers.push(deltas.join(''));
     }
-    return {selected:selection.id,model:selection.model,choices:selection.count,replies:answers.length,prompts,answers,checkpointSizes,conversationId};
-  }finally{Module._load=originalLoad;global.fetch=originalFetch;}
+    assert.equal(calls.length,2);
+    assert.deepEqual(answers,calls.map(c=>c.answer));
+    const history=JSON.stringify(calls[1].messages);
+    assert.ok(history.includes(prompts[0]) && history.includes(answers[0]));
+  } finally {
+    Module._load=originalLoad;
+    global.fetch=originalFetch;
+    server.closeAllConnections();
+    server.close();
+  }
 }
-main().then(value=>console.log(JSON.stringify(value))).catch(e=>{console.error(String(e.message));process.exitCode=1;});
+main().catch(e=>{console.error(e);process.exitCode=1;});

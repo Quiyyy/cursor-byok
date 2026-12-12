@@ -1,34 +1,13 @@
-use super::NativeAgent;
+use super::{NativeAgent, Sources};
 use crate::local_app::cursor_service::ModelAdapter;
 use crate::{
     cursor::model_rpc::{ModelRpc, ModelRpcAliases},
     Error, Result,
 };
-use std::{
-    collections::BTreeMap,
-    fs, io,
-    path::{Path, PathBuf},
-};
+use std::path::PathBuf;
 
 const DEFAULT_SOURCE: &str = include_str!("../../../native-agent/adapter/cursor-adapter.mjs");
 const GUIDE: &str = include_str!("../../../native-agent/adapter/AGENTS.md");
-const ACTIVE: &str = "cursor-adapter.active.json";
-pub(super) type Sources = BTreeMap<String, String>;
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-pub(super) struct AdapterSnapshot {
-    pub sources: Sources,
-    pub model_rpc_aliases: ModelRpcAliases,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub driver: Option<super::driver::ReleaseRef>,
-}
-
-fn module_name(name: &str) -> bool {
-    name.ends_with(".mjs")
-        && name
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c))
-}
 
 fn builtin_sources() -> Sources {
     [
@@ -45,53 +24,6 @@ fn builtin_sources() -> Sources {
     .into_iter()
     .map(|(name, source)| (name.to_owned(), source.to_owned()))
     .collect()
-}
-
-#[derive(serde::Serialize)]
-pub struct AdapterStatus {
-    pub managed_by_service: bool,
-    pub reference_url: &'static str,
-    pub workspace: PathBuf,
-    pub has_working_copy: bool,
-    pub local: bool,
-    pub next_local: bool,
-}
-
-pub(super) fn saved_snapshot(directory: &Path) -> Result<Option<AdapterSnapshot>> {
-    #[derive(serde::Deserialize)]
-    #[serde(untagged)]
-    enum Saved {
-        Snapshot(AdapterSnapshot),
-        Sources(Sources),
-    }
-    match fs::read_to_string(directory.join(ACTIVE)) {
-        Ok(text) => Ok(Some(match serde_json::from_str(&text)? {
-            Saved::Snapshot(snapshot) => snapshot,
-            Saved::Sources(sources) => AdapterSnapshot {
-                driver: None,
-                sources,
-                model_rpc_aliases: Default::default(),
-            },
-        })),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.into()),
-    }
-}
-
-pub(super) fn resolved_snapshot(directory: &Path) -> Result<(Option<AdapterSnapshot>, bool)> {
-    use super::super::cursor_service::SelectedAdapter;
-    match super::super::cursor_service::native_source(&directory.join("service"))? {
-        SelectedAdapter::Managed(sources, model_rpc_aliases, driver) => Ok((
-            Some(AdapterSnapshot {
-                driver,
-                sources,
-                model_rpc_aliases,
-            }),
-            true,
-        )),
-        SelectedAdapter::PackageOnly => Ok((None, true)),
-        SelectedAdapter::Inherit => Ok((saved_snapshot(directory)?, false)),
-    }
 }
 
 fn validate_default_samples(samples: &serde_json::Value) -> Result<()> {
@@ -117,46 +49,26 @@ impl NativeAgent {
     pub(in crate::local_app) fn default_service_adapter_sources() -> Sources {
         builtin_sources()
     }
-    pub(in crate::local_app) fn has_standalone_adapter(&self) -> bool {
-        self.inner.directory.join(ACTIVE).is_file()
-    }
-    // An explicit return to packaged defaults must not uncover an earlier standalone
-    // override. Keep that source on disk for the user, but outside the active path.
-    pub(in crate::local_app) fn retire_standalone_adapter(&self) -> Result<()> {
-        let old = self.inner.directory.join(ACTIVE);
-        let archive = self
-            .inner
-            .directory
-            .join(format!("previous-adapter-{}.json", uuid::Uuid::new_v4()));
-        match fs::rename(old, archive) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e.into()),
-        }
-    }
-    pub(in crate::local_app) fn service_adapter_sources(&self) -> Sources {
-        self.snapshot()
-            .map(|s| s.sources.clone())
-            .unwrap_or_else(builtin_sources)
-    }
-    pub(in crate::local_app) fn service_draft_seed(&self) -> Result<Sources> {
-        if !self.service_owned_adapter() && self.has_legacy_adapter_draft() {
-            self.draft_source()
-        } else {
-            // A running takeover may still be using the previous snapshot.
-            let (next, _) = resolved_snapshot(&self.inner.directory)?;
-            Ok(next
-                .map(|snapshot| snapshot.sources)
-                .unwrap_or_else(builtin_sources))
-        }
-    }
     pub(in crate::local_app) async fn verify_service_adapter(
         &self,
         source: &Sources,
         driver: &super::driver::Driver,
         provider_catalog: serde_json::Value,
     ) -> Result<(ModelRpcAliases, serde_json::Value)> {
-        let checked = self.check_sources(source, driver, provider_catalog).await?;
+        let checked = self
+            .run_draft_driver(
+                "check-adapter",
+                Some(&serde_json::to_vec(
+                    &serde_json::json!({"providerCatalog":provider_catalog}),
+                )?),
+                source,
+                driver,
+            )
+            .await?;
+        super::super::update::DiscoveryRequest::parse(checked["updateRequest"].clone())?;
+        serde_json::from_value::<crate::cursor::model_request::RequestFields>(
+            checked["defaultModelRequestFields"].clone(),
+        )?;
         let aliases = serde_json::from_value(checked["modelRpcAliases"].clone())?;
         Ok((
             aliases,
@@ -165,7 +77,7 @@ impl NativeAgent {
     }
 
     pub(crate) fn model_rpc_alias(&self, path: &str) -> Option<ModelRpc> {
-        self.snapshot()?.model_rpc_aliases.get(path)
+        self.snapshot()?.native_aliases.as_ref()?.get(path)
     }
 
     pub(crate) async fn inspect_draft_structure(&self) -> Result<serde_json::Value> {
@@ -183,12 +95,12 @@ impl NativeAgent {
         sources: &Sources,
     ) -> Result<serde_json::Value> {
         let driver = self.draft_driver()?;
-        self.run_with_driver(mode, input, self.app_path(), Some(sources), &driver)
-            .await
+        self.run_draft_driver(mode, input, sources, &driver).await
     }
 
     pub(crate) async fn inspect_adapter_structure(&self) -> Result<serde_json::Value> {
-        self.run_with_source("inspect-structure", None, self.app_path(), None)
+        let driver = self.active_driver()?;
+        self.run_with_driver("inspect-structure", None, self.app_path(), None, &driver)
             .await
     }
     pub(crate) fn builtin_adapter_reference() -> serde_json::Value {
@@ -200,30 +112,22 @@ impl NativeAgent {
         example: Option<crate::cursor::model_request::RequestExample>,
     ) -> Result<serde_json::Value> {
         let source = self.draft_source()?;
-        let mut samples = crate::cursor::services::default_model::preflight_samples();
+        let mut samples = crate::cursor::services::default_model::diagnostic_samples();
         let driver = self.draft_driver()?;
         if let Some(example) = example {
-            if example.payload.len() > 64 * 1024
-                || !samples.iter().any(|row| row["method"] == example.method)
-            {
+            samples.retain(|row| row["method"] == example.method);
+            if example.payload.len() > 64 * 1024 || samples.is_empty() {
                 return Err(Error::Config("Expected a supported default-model RPC and a protobuf payload of at most 64 KiB".into()));
             }
             let schema = self
-                .run_with_driver(
-                    "default-model-request-fields",
-                    None,
-                    self.app_path(),
-                    Some(&source),
-                    &driver,
-                )
+                .run_draft_driver("default-model-request-fields", None, &source, &driver)
                 .await?;
             let fields: crate::cursor::model_request::RequestFields =
                 serde_json::from_value(schema)?;
-            for row in samples
-                .iter_mut()
-                .filter(|row| row["method"] == example.method)
-            {
-                let path = row["request"]["path"].as_str().expect("preflight RPC path");
+            for row in &mut samples {
+                let path = row["request"]["path"]
+                    .as_str()
+                    .expect("diagnostic RPC path");
                 row["request"] = serde_json::to_value(fields.project(
                     &example.method,
                     path,
@@ -233,13 +137,7 @@ impl NativeAgent {
         }
         let samples = serde_json::to_vec(&samples)?;
         let result = self
-            .run_with_driver(
-                "default-model-samples",
-                Some(&samples),
-                self.app_path(),
-                Some(&source),
-                &driver,
-            )
+            .run_draft_driver("default-model-samples", Some(&samples), &source, &driver)
             .await?;
         validate_default_samples(&result)?;
         Ok(result)
@@ -313,38 +211,9 @@ impl NativeAgent {
     ) -> Result<std::sync::Arc<super::driver::Driver>> {
         super::driver::Driver::draft(&self.adapter_dir())
     }
-    fn legacy_adapter_dir(&self) -> PathBuf {
-        self.inner.directory.join("adapter-workspace")
-    }
-    pub(in crate::local_app) fn has_legacy_adapter_draft(&self) -> bool {
-        self.legacy_adapter_dir()
-            .join("cursor-adapter.mjs")
-            .is_file()
-    }
-
     fn draft_source(&self) -> Result<Sources> {
-        let mut sources = Sources::new();
-        let workspace = self.adapter_dir();
-        let directory = if workspace.is_dir() {
-            workspace
-        } else {
-            self.legacy_adapter_dir()
-        };
-        for entry in fs::read_dir(directory)? {
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if entry.file_type()?.is_file() && module_name(&name) {
-                sources.insert(name, fs::read_to_string(entry.path())?);
-            }
-        }
-        if !sources.contains_key("cursor-adapter.mjs") {
-            return Err(Error::Config(
-                "Missing adapter workspace entry cursor-adapter.mjs".into(),
-            ));
-        }
-        Ok(sources)
+        super::super::cursor_service::read_sources(&self.adapter_dir(), "cursor-adapter.mjs")
     }
-
     pub(crate) async fn draft_update_metadata(
         &self,
         metadata: &serde_json::Value,
@@ -356,43 +225,6 @@ impl NativeAgent {
             &source,
         )
         .await
-    }
-
-    pub fn adapter_status(&self) -> Result<AdapterStatus> {
-        let (saved, owned) = resolved_snapshot(&self.inner.directory)?;
-        Ok(AdapterStatus {
-            managed_by_service: owned,
-            reference_url: "/__byok-api__/api/harness/cursor/adapter/reference",
-            has_working_copy: self.adapter_dir().join("cursor-adapter.mjs").is_file(),
-            workspace: self.adapter_dir(),
-            local: self.snapshot().is_some(),
-            next_local: saved.is_some(),
-        })
-    }
-
-    async fn check_sources(
-        &self,
-        source: &Sources,
-        driver: &super::driver::Driver,
-        provider_catalog: serde_json::Value,
-    ) -> Result<serde_json::Value> {
-        let checked = self
-            .run_with_driver(
-                "check-adapter",
-                Some(&serde_json::to_vec(
-                    &serde_json::json!({"samples":crate::cursor::services::default_model::preflight_samples(),"providerCatalog":provider_catalog}),
-                )?),
-                self.app_path(),
-                Some(source),
-                driver,
-            )
-            .await?;
-        super::super::update::DiscoveryRequest::parse(checked["updateRequest"].clone())?;
-        validate_default_samples(&checked["defaultModelSamples"])?;
-        serde_json::from_value::<crate::cursor::model_request::RequestFields>(
-            checked["defaultModelRequestFields"].clone(),
-        )?;
-        Ok(checked)
     }
 }
 
@@ -450,14 +282,17 @@ async fn registered_model_alias_changes_without_rebuilding_http_router() -> Resu
         )
     };
     assert_eq!(query().await.unwrap().status(), StatusCode::BAD_REQUEST);
-    let snapshot = AdapterSnapshot {
-        sources: builtin_sources(),
-        model_rpc_aliases: serde_json::from_value(serde_json::json!({
-            (alias):"GetDefaultModel", (families):"ModelQuery"
+    let saved = native.service_directory();
+    std::fs::create_dir_all(&saved)?;
+    let file = saved.join("selected.json");
+    std::fs::write(
+        &file,
+        serde_json::to_vec(&serde_json::json!({
+            "sources":builtin_sources(),
+            "plan":{"version":2,"binding":"native","hostResources":["managedInstallation"]},
+            "native_aliases":{(alias):"GetDefaultModel", (families):"ModelQuery"}
         }))?,
-        driver: None,
-    };
-    fs::write(dir.join(ACTIVE), serde_json::to_vec(&snapshot)?)?;
+    )?;
     native.reload_adapter()?;
     assert_eq!(query().await.unwrap().status(), StatusCode::OK);
     // A package-defined query always needs the running takeover, even when
@@ -473,7 +308,7 @@ async fn registered_model_alias_changes_without_rebuilding_http_router() -> Resu
         .await
         .unwrap();
     assert_eq!(closed.status(), StatusCode::SERVICE_UNAVAILABLE);
-    native.retire_standalone_adapter()?;
+    std::fs::remove_file(file)?;
     native.reload_adapter()?;
     assert_eq!(query().await.unwrap().status(), StatusCode::BAD_REQUEST);
     Ok(())

@@ -35,6 +35,7 @@ workbench.test.mjs  # 新对话默认值、目录等待与已有对话隔离回�
 workbench.fixture.mjs # 新窗口和对话创建的合成测试夹具
 build.mjs           # 构建运行依赖与第三方许可
 driver.json         # 3.x 驱动 ABI、独立版本、安装及观测范围
+quickjs.bundle.mjs  # 服务与驱动共用的模块加载器
 vendor.bundle.mjs   # 运行依赖及默认适配，不包含 Cursor bundle
 ```
 

@@ -11,7 +11,7 @@ use tokio::sync::Mutex;
 
 mod adapter;
 pub(super) mod driver;
-pub use adapter::AdapterStatus;
+use super::cursor_service::{Selection, Sources};
 
 use parking_lot::RwLock;
 const WINDOWS_NODE_HELPER: &str = "resources/helpers/node.exe";
@@ -161,42 +161,30 @@ struct Inner {
 }
 #[derive(Default)]
 struct LoadedAdapter {
-    source: Option<Arc<adapter::AdapterSnapshot>>,
-    service_owned: bool,
+    source: Option<Arc<Selection>>,
     driver: driver::Choice,
 }
 
 impl LoadedAdapter {
-    fn new(source: Option<adapter::AdapterSnapshot>, service_owned: bool) -> Self {
+    fn new(source: Option<Selection>) -> Self {
         Self {
             driver: driver::Choice::new(source.as_ref().and_then(|s| s.driver.clone())),
             source: source.map(Arc::new),
-            service_owned,
         }
     }
 }
 
 impl NativeAgent {
-    fn snapshot(&self) -> Option<Arc<adapter::AdapterSnapshot>> {
+    fn snapshot(&self) -> Option<Arc<Selection>> {
         self.inner.adapter.read().source.clone()
     }
-    fn service_owned_adapter(&self) -> bool {
-        self.inner.adapter.read().service_owned
-    }
     pub(super) fn reload_adapter(&self) -> Result<()> {
-        let (source, owned) = adapter::resolved_snapshot(&self.inner.directory)?;
-        *self.inner.adapter.write() = LoadedAdapter::new(source, owned);
+        let source = Selection::load_native(&self.service_directory())?;
+        *self.inner.adapter.write() = LoadedAdapter::new(source);
         Ok(())
     }
     pub(super) fn staged(&self) -> Result<Self> {
-        let (source, owned) = adapter::resolved_snapshot(&self.inner.directory)?;
-        Ok(Self::with_adapter(
-            self.inner.app.clone(),
-            self.inner.directory.clone(),
-            source,
-            owned,
-            self.inner.key.clone(),
-        ))
+        Ok(self.for_activation(Selection::load_native(&self.service_directory())?))
     }
 
     pub(super) fn service_directory(&self) -> PathBuf {
@@ -225,7 +213,8 @@ impl NativeAgent {
         );
         hash.update(include_bytes!("../../cursor-service/service.mjs"));
         hash.update(include_bytes!("../../cursor-service/byok-package.json"));
-        hash.update(include_bytes!("../../cursor-service/runtime.bundle.mjs"));
+        hash.update(include_bytes!("../../cursor-service/runtime.mjs"));
+        hash.update(super::QUICKJS);
         if let Some(source) = &adapter.source {
             for (name, contents) in &source.sources {
                 for value in [name, contents] {
@@ -238,24 +227,17 @@ impl NativeAgent {
     }
     #[cfg(test)]
     pub(crate) fn in_directory(app: PathBuf, directory: PathBuf) -> Self {
-        Self::with_adapter(
-            app,
-            directory,
-            None,
-            false,
-            uuid::Uuid::new_v4().to_string(),
-        )
+        Self::with_adapter(app, directory, None, uuid::Uuid::new_v4().to_string())
     }
     fn with_adapter(
         app: PathBuf,
         directory: PathBuf,
-        adapter_source: Option<adapter::AdapterSnapshot>,
-        service_owned_adapter: bool,
+        adapter_source: Option<Selection>,
         key: String,
     ) -> Self {
         Self {
             inner: Arc::new(Inner {
-                adapter: RwLock::new(LoadedAdapter::new(adapter_source, service_owned_adapter)),
+                adapter: RwLock::new(LoadedAdapter::new(adapter_source)),
                 app,
                 directory,
                 key,
@@ -266,25 +248,11 @@ impl NativeAgent {
     }
     // Materialize the candidate separately. The listener and its gateway key
     // belong to the desktop session, so existing clients can continue using both.
-    pub(super) fn for_activation(&self, selected: super::cursor_service::SelectedAdapter) -> Self {
-        use super::cursor_service::SelectedAdapter;
-        let (source, owned) = match selected {
-            SelectedAdapter::Managed(sources, model_rpc_aliases, driver) => (
-                Some(adapter::AdapterSnapshot {
-                    sources,
-                    model_rpc_aliases,
-                    driver,
-                }),
-                true,
-            ),
-            SelectedAdapter::Inherit => (None, false),
-            SelectedAdapter::PackageOnly => (None, true),
-        };
+    pub(super) fn for_activation(&self, source: Option<Selection>) -> Self {
         Self::with_adapter(
             self.inner.app.clone(),
             self.inner.directory.clone(),
             source,
-            owned,
             self.inner.key.clone(),
         )
     }
@@ -337,15 +305,15 @@ impl NativeAgent {
         {
             return Err(Error::Config("incomplete Cursor package preflight".into()));
         }
+        let root = self.inner.app.canonicalize()?;
         for entry in &checked.files {
             if !driver.manifest.permits(&entry.file) {
                 return Err(Error::Config(
                     "unexpected file in Cursor package preflight".into(),
                 ));
             }
-            let actual = hex::encode(Sha256::digest(std::fs::read(
-                self.installation_path(Path::new(&entry.file))?,
-            )?));
+            let path = Self::installation_path(&root, Path::new(&entry.file))?;
+            let actual = hex::encode(Sha256::digest(std::fs::read(path)?));
             if actual != entry.sha256 {
                 return Err(Error::Config(format!(
                     "installed Cursor differs from the checked package: {}",
@@ -394,12 +362,11 @@ impl NativeAgent {
     pub fn managed() -> Result<Self> {
         let app = installed_app_path()?;
         let directory = crate::config::managed_data_dir()?.join("native-agent");
-        let (source, owned) = adapter::resolved_snapshot(&directory)?;
+        let source = Selection::load_native(&directory.join("service"))?;
         Ok(Self::with_adapter(
             app,
             directory,
             source,
-            owned,
             uuid::Uuid::new_v4().to_string(),
         ))
     }
@@ -446,10 +413,9 @@ impl NativeAgent {
         });
         Ok(models)
     }
-    fn installation_path(&self, relative: &Path) -> Result<PathBuf> {
-        let root = self.inner.app.canonicalize()?;
+    fn installation_path(root: &Path, relative: &Path) -> Result<PathBuf> {
         let path = root.join(relative).canonicalize()?;
-        if !path.starts_with(&root) {
+        if !path.starts_with(root) {
             return Err(Error::Config(
                 "Driver inventory escapes Cursor installation".into(),
             ));
@@ -464,6 +430,7 @@ impl NativeAgent {
     }
     fn fingerprint(&self) -> Result<Fingerprint> {
         let driver = self.active_driver()?;
+        let root = self.inner.app.canonicalize()?;
         let mut files: Vec<PathBuf> = driver
             .manifest
             .required_files
@@ -472,7 +439,7 @@ impl NativeAgent {
             .collect();
         for directory in &driver.manifest.numbered_chunks {
             let host = PathBuf::from(directory);
-            for entry in std::fs::read_dir(self.installation_path(&host)?)? {
+            for entry in std::fs::read_dir(Self::installation_path(&root, &host)?)? {
                 let name = entry?.file_name();
                 if name.to_str().is_some_and(driver::numbered) {
                     files.push(host.join(name));
@@ -484,7 +451,7 @@ impl NativeAgent {
         files
             .into_iter()
             .map(|file| {
-                let m = std::fs::metadata(self.installation_path(&file)?)?;
+                let m = std::fs::metadata(Self::installation_path(&root, &file)?)?;
                 Ok((file, m.modified()?, m.len()))
             })
             .collect()
@@ -675,15 +642,18 @@ impl NativeAgent {
         )
         .await
     }
-    async fn run_with_source(
+    async fn run_draft_driver(
         &self,
         mode: &str,
         input: Option<&[u8]>,
-        app: &Path,
-        source: Option<&adapter::Sources>,
+        source: &Sources,
+        driver: &driver::Driver,
     ) -> Result<serde_json::Value> {
-        let driver = self.active_driver()?;
-        self.run_with_driver(mode, input, app, source, &driver)
+        // Draft diagnostics may fail or be cancelled. Only an installed bridge
+        // needs its scripts to outlive the driver process.
+        let scratch = tempfile::tempdir()?;
+        let script = driver.executable_in(scratch.path(), false)?;
+        self.run_script(mode, input, self.app_path(), Some(source), &script)
             .await
     }
     async fn run_with_driver(
@@ -691,13 +661,23 @@ impl NativeAgent {
         mode: &str,
         input: Option<&[u8]>,
         app: &Path,
-        source: Option<&adapter::Sources>,
+        source: Option<&Sources>,
         driver: &driver::Driver,
     ) -> Result<serde_json::Value> {
         let script = driver.executable(
             &self.inner.directory,
             matches!(mode, "recheck" | "verify-active"),
         )?;
+        self.run_script(mode, input, app, source, &script).await
+    }
+    async fn run_script(
+        &self,
+        mode: &str,
+        input: Option<&[u8]>,
+        app: &Path,
+        source: Option<&Sources>,
+        script: &Path,
+    ) -> Result<serde_json::Value> {
         let helper = Self::node_executable(app);
         let executable = if helper.is_file() {
             helper
@@ -706,7 +686,7 @@ impl NativeAgent {
         };
         let mut command = tokio::process::Command::new(&executable);
         command
-            .arg(&script)
+            .arg(script)
             .arg(app)
             .arg(&self.inner.directory)
             .arg(mode)

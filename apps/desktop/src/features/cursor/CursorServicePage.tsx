@@ -157,7 +157,7 @@ export function CursorServicePage() {
   const failed = activation?.state === "rolledBack" || activation?.state === "failed";
   const busy = pending !== null || switching || Boolean(operation);
   const needsRecovery = !switching && Boolean(status?.recoveryPending || cursorHarness?.integration === "degraded");
-  const customized = status?.customized ?? status?.local;
+  const customized = status?.customized;
   const unavailable = statusError || (!cursorHarness && harnessError);
   const headline = unavailable ? t("无法读取接管状态")
     : !status || !cursorHarness ? t("正在读取服务状态…")

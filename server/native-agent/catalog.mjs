@@ -6,7 +6,7 @@ export function catalogEntry(entry, model, adapter = builtin) {
 
 // Validate only the outer wire message; payloads of length-delimited fields
 // remain opaque, as the target Cursor build owns their schema.
-export function validateWireMessage(bytes) {
+function validateWireMessage(bytes) {
   const reader = new BinaryReader(bytes);
   function varint() {
     const start = reader.pos;
@@ -87,16 +87,13 @@ export function buildCatalog(native, models, adapter = builtin) {
     const enriched = catalogEntry(entry, {...model, cursorId, source}, adapter);
     const details = native.__byokCreateModelDetails(cursorId);
     const selectable = details.constructor.fromJson(adapter.modelDetails({...model, cursorId, source}));
-    available.push({cursorId, message:enriched.toBinary()});
-    usable.push({cursorId, message:selectable.toBinary()});
+    const menu = enriched.toBinary(), detailsBytes = selectable.toBinary();
+    if (!menu.length || !detailsBytes.length) throw Error(`Native model serialization failed for ${model.id}`);
+    available.push({cursorId, message:menu});
+    usable.push({cursorId, message:detailsBytes});
   }
   return {
-    fields,
-    available:available.map(row => Buffer.from(row.message).toString('base64')),
-    usable:usable.map(row => Buffer.from(row.message).toString('base64')),
-    replies:{
-      available:catalogReply('AvailableModels', available, fields.availableModels, fields.availableNames, adapter, native.__byokPickerExport),
-      usable:catalogReply('GetUsableModels', usable, fields.usableModels, undefined, adapter, native.__byokPickerExport),
-    },
+    available:catalogReply('AvailableModels', available, fields.availableModels, fields.availableNames, adapter, native.__byokPickerExport),
+    usable:catalogReply('GetUsableModels', usable, fields.usableModels, undefined, adapter, native.__byokPickerExport),
   };
 }

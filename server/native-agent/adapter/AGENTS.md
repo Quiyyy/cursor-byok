@@ -20,7 +20,7 @@
 
 ## 模型接口
 
-`cursor-adapter.mjs` 导出模型接口，默认还转出 `model-picker.mjs` 和 `structure.mjs` 的定义。以下响应编码器返回 protobuf 字节数组。`request.path` 不含查询参数，`request.payload` 是请求消息字节。
+`cursor-adapter.mjs` 默认转出 `model-picker.mjs` 和 `structure.mjs` 的定义。响应编码器返回 protobuf 字节数组。`request.path` 不含查询参数，`request.payload` 是请求消息字节。预检检查导出和本地目录编码，依赖请求内容或上游响应的逻辑需用实际样本复测。
 
 | 导出 | 约定 |
 | --- | --- |
@@ -42,7 +42,7 @@
 
 名称可用字符串或 `{name,notation}`，支持 `bare`、`quoted`、`bracket`，实例属性赋值不支持 `quoted`。额外观测在 `workbench.observations` 中声明，每项提供 `{kind,names}`，类型为 `identifier`、`objectKey`、`thisAssignment` 或 `returnMethod`。
 
-`driver/` 中的模块以当前用户权限运行，先审阅再验证。快照包含同层的 `.mjs`、`.cjs` 和 `driver.json`，运行时注入 `vendor.bundle.mjs`。安装清单 `requiredFiles` 标明 `host`、`runtime`、`workbench`、`product` 与额外依赖，`numberedChunks` 列出分块目录。修改驱动时保留 ABI 1 的备份与还原约定。
+`driver/` 中的模块以当前用户权限运行，先审阅再验证。快照包含同层的 `.mjs`、`.cjs` 和 `driver.json`，运行时注入 `vendor.bundle.mjs` 和 `quickjs.bundle.mjs`。安装清单 `requiredFiles` 标明 `host`、`runtime`、`workbench`、`product` 与额外依赖，`numberedChunks` 列出分块目录。修改驱动时保留 ABI 1 的备份与还原约定。
 
 ## 本地诊断
 

@@ -1,7 +1,8 @@
 //! The desktop, not the requesting Agent, owns a live adapter handoff.
 //! Leave the old process and saved selection intact until the new one is ready.
-use super::{builtin, CursorHarness, Error, Running, Selection, ServiceHost};
+use super::{builtin, CursorHarness, Driver, Error, Running, Selection, ServiceHost};
 use serde::Serialize;
+use std::sync::Arc;
 
 #[derive(Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
@@ -60,7 +61,7 @@ impl ServiceHost {
 }
 
 impl CursorHarness {
-    pub(super) fn queue_activation(&self, choice: Selection) {
+    pub(super) fn queue_activation(&self, choice: Selection, driver: Option<Arc<Driver>>) {
         let host = self.service();
         let previous = host.active.read().clone();
         let cancel = previous
@@ -107,13 +108,20 @@ impl CursorHarness {
                 return;
             }
             host.progress(State::Switching);
-            let result = harness.switch_adapter(previous.as_deref(), choice).await;
+            let result = harness
+                .switch_adapter(previous.as_deref(), choice, driver.as_deref())
+                .await;
             host.progress(result);
             drop(traffic);
         });
     }
 
-    async fn switch_adapter(&self, previous: Option<&Running>, choice: Selection) -> State {
+    async fn switch_adapter(
+        &self,
+        previous: Option<&Running>,
+        choice: Selection,
+        driver: Option<&Driver>,
+    ) -> State {
         let host = self.service();
         let native = &self.inner.native;
         let Some(address) = *self.inner.backend_addr.read() else {
@@ -124,10 +132,10 @@ impl CursorHarness {
         let desired = if choice.is_default() {
             builtin()
         } else {
-            choice.clone()
+            choice
         };
-        let managed = desired.plan.needs_installation();
-        let candidate = native.for_activation(desired.clone().into_adapter());
+        let candidate =
+            native.for_activation(desired.has_native_adapter().then(|| desired.clone()));
         let next = match host.launch(&candidate, desired).await {
             Ok(session) => session,
             Err(error) if previous.is_none() => {
@@ -143,8 +151,10 @@ impl CursorHarness {
         };
         let mut touched = false;
         let ready = async {
-            if managed {
+            if let Some(driver) = driver {
                 next.process.check_managed_binding().await?;
+                // The install must be recoverable even if BYOK exits during the switch.
+                driver.retain(native.driver_data())?;
                 touched = true;
                 candidate.enable(address).await?;
                 candidate.verify_catalog().await?;
@@ -159,7 +169,7 @@ impl CursorHarness {
                     "Candidate adapter stopped during activation".into(),
                 ));
             }
-            host.save_verified(native, choice)
+            host.save_verified(native, &next.selection)
         }
         .await;
         if let Err(error) = ready {
@@ -168,7 +178,7 @@ impl CursorHarness {
                 if let Err(cleanup) = candidate.disable().await {
                     tracing::error!(%cleanup,"Failed to restore a newly repaired adapter");
                 }
-                if managed {
+                if driver.is_some() {
                     self.inner.proxy.lock().await.stop().await;
                     if let Err(cleanup) = super::super::settings::clear_stale_managed_settings() {
                         tracing::warn!(%cleanup, "Failed to clean up repair settings");

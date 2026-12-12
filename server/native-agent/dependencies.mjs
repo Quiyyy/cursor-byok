@@ -6,5 +6,5 @@ export {default as generatorModule} from '../../apps/desktop/node_modules/@babel
 export {BinaryReader} from '../../apps/desktop/node_modules/@protobuf-ts/runtime/build/commonjs/binary-reader.js';
 export {BinaryWriter} from '../../apps/desktop/node_modules/@protobuf-ts/runtime/build/commonjs/binary-writer.js';
 export {WireType} from '../../apps/desktop/node_modules/@protobuf-ts/runtime/build/commonjs/binary-format-contract.js';
-export {loadJsonModule} from '../cursor-service/isolate.mjs';
+export {loadJsonModule} from './quickjs.bundle.mjs';
 export * as builtin from './adapter/cursor-adapter.mjs';

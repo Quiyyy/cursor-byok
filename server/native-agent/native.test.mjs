@@ -14,6 +14,7 @@ import { patchAgentHost, patchLocalRuntime } from './patch.mjs';
 import { BundlePatch } from './bundle-patch.mjs';
 import { install, check, verify, recheck } from './install.mjs';
 import { catalogEntry } from './catalog.mjs';
+import { BinaryReader } from './vendor.bundle.mjs';
 import { loadCursorAdapter } from './adapter-runtime.mjs';
 import { workbench, topologyWorkbench } from './workbench.fixture.mjs';
 import { hostControl, localControl } from './control.fixture.mjs';
@@ -565,7 +566,7 @@ test('an edited adapter works in the packaged installer, active-install prefligh
   const model = {id:'one', cursorId:'byok:one', displayName:'One', contextLength:64000};
   const run = (mode, custom, modules = source) => spawnSync(process.execPath,
     [installer, app, data, mode, 'test-revision', ...(custom ? ['--adapter-stdin'] : [])],
-    {encoding:'utf8', input:JSON.stringify({source:modules, payload:['catalog','catalog-replies'].includes(mode) ? [model] : null})});
+    {encoding:'utf8', input:JSON.stringify({source:modules, payload:mode === 'catalog-replies' ? [model] : null})});
   assert.match(run('check-adapter', false).stderr, /Discovered model picker exports: buildNextModelPicker/);
   const reply = {method:'GetDefaultModel', value:{model:'X'}, original:[10,1,88]};
   const encode = edited => spawnSync(process.execPath, [installer, app, data, 'default-model-reply', '--adapter-stdin'], {
@@ -576,7 +577,6 @@ test('an edited adapter works in the packaged installer, active-install prefligh
   const mapped = encode(oldWorkspace + 'export function encodeDefaultModelReply({original}){return [34,...original.slice(1)]}');
   assert.equal(mapped.status, 0, mapped.stderr);
   assert.deepEqual(JSON.parse(mapped.stdout), [34,1,88]);
-  assert.match(encode(oldWorkspace + 'export function encodeDefaultModelReply(){return [256]}').stderr, /encodeDefaultModelReply/);
   const update = spawnSync(process.execPath, [installer, app, data, 'update-metadata', '--adapter-stdin'], {
     encoding:'utf8', input:JSON.stringify({source, payload:{release:{version:'3.33.23'}, url:'https://example.test/update'}}),
   });
@@ -585,23 +585,40 @@ test('an edited adapter works in the packaged installer, active-install prefligh
   const malformed = {...source, 'cursor-adapter.mjs':source['cursor-adapter.mjs'] +
     '\nexport function encodeCatalogReply(){return [18,3,8]}'};
   assert.match(run('check-adapter', true, malformed).stderr, /encodeCatalogReply for AvailableModels/);
-  source['cursor-adapter.mjs'] += '\nexport function encodeCatalogReply({original}){return [120,1,...original]}';
+  // Preflight cannot infer a future request or the format of a complete upstream catalog.
+  source['cursor-adapter.mjs'] += `
+    modelRpcAliases['/editor.v3.ModelIndex/ListVariants'] = 'ModelQuery';
+    export function modelQuery({request,models}) {
+      if (!request.payload.length) throw Error('model id required');
+      return [8,models.length];
+    }
+    export function mergeCatalogReply({upstream,local}) {
+      if (upstream.length && upstream[0] !== 8) throw Error('revision required');
+      return [...upstream,...local];
+    }
+    export function encodeCatalogReply({original}) {return [120,1,...original]}
+  `;
   for (const mode of ['check-adapter', 'install', 'check-adapter', 'recheck']) {
     const out = run(mode, true);
     assert.equal(out.status, 0, mode + ': ' + out.stderr);
   }
-  const out = run('catalog', true);
+  const out = run('catalog-replies', true);
   assert.equal(out.status, 0, out.stderr);
-  const result = JSON.parse(out.stdout);
-  assert.equal(result.fields.availableModels, 7);
-  assert.equal(JSON.parse(Buffer.from(result.available[0], 'base64')).name, model.cursorId);
-  assert.equal(JSON.parse(Buffer.from(result.usable[0], 'base64')).displayNameShort, 'Custom One');
-  const effective = run('catalog-replies', true);
-  assert.equal(effective.status, 0, effective.stderr);
-  assert.deepEqual(JSON.parse(effective.stdout), result.replies);
-  for (const payload of Object.values(result.replies)) {
-    assert.deepEqual([...Buffer.from(payload, 'base64').subarray(0,2)], [120,1]);
+  const {available,usable} = JSON.parse(out.stdout);
+  function readCatalog(payload) {
+    const reader = new BinaryReader(Buffer.from(payload, 'base64'));
+    assert.deepEqual(reader.tag(), [15,0]);
+    assert.equal(reader.uint32(), 1);
+    return reader;
   }
+  const menu = readCatalog(available);
+  assert.deepEqual(menu.tag(), [1,2]);
+  assert.equal(menu.string(), model.cursorId);
+  assert.deepEqual(menu.tag(), [7,2]);
+  assert.equal(JSON.parse(Buffer.from(menu.bytes())).name, model.cursorId);
+  const details = readCatalog(usable);
+  assert.deepEqual(details.tag(), [1,2]);
+  assert.equal(JSON.parse(Buffer.from(details.bytes())).displayNameShort, 'Custom One');
   assert.match(run('catalog-replies', true, malformed).stderr, /encodeCatalogReply for AvailableModels/);
   assert.equal(run('restore', false).status, 0);
   for (const [file, original] of Object.entries(files)) assert.equal(fs.readFileSync(path.join(app,file), 'utf8'), original);

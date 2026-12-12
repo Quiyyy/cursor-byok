@@ -234,10 +234,6 @@ pub fn api_router(service: ControlState) -> Router {
         )
         .route("/__byok-api__/api/harness/cursor/service/installation", get(harness::service_installation))
         .route(
-            "/__byok-api__/api/harness/cursor/adapter",
-            get(harness::adapter_status).post(harness::adapter_action),
-        )
-        .route(
             "/__byok-api__/api/harness/cursor/adapter/structure",
             get(harness::adapter_structure).post(harness::adapter_draft_structure),
         )
@@ -248,10 +244,6 @@ pub fn api_router(service: ControlState) -> Router {
         .route(
             "/__byok-api__/api/harness/cursor/adapter/check-default-model",
             post(harness::adapter_default_model_samples),
-        )
-        .route(
-            "/__byok-api__/api/harness/cursor/adapter/workspace",
-            post(harness::adapter_workspace),
         )
         .route(
             "/__byok-api__/api/harness/cursor/adapter/check-update",

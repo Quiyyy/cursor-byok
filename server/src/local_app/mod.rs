@@ -8,7 +8,7 @@ mod native_conversation_acceptance;
 mod proxy;
 mod settings;
 pub mod update;
-pub use native_agent::{AdapterStatus, NativeAgent};
+pub use native_agent::NativeAgent;
 
 use std::{net::SocketAddr, sync::Arc};
 
@@ -22,6 +22,8 @@ use crate::{
 };
 
 use self::{ca::CaManager, proxy::ProxyRuntime};
+
+const QUICKJS: &str = include_str!("../../native-agent/quickjs.bundle.mjs");
 
 pub(crate) fn proxy_host_allowed(host: &str) -> bool {
     proxy::is_cursor_host(host)
@@ -227,9 +229,6 @@ impl CursorHarness {
             .try_lock()
             .map_err(|_| Error::Busy("Cursor takeover or update is in progress".into()))?;
         self.inner.update.ensure_accepting()?;
-        self.service()
-            .retire_previous_registration(&self.inner.store)
-            .await?;
         if enabled && self.inner.update.pending() {
             return Err(Error::Busy(
                 "Recover the interrupted Cursor update first".into(),
@@ -372,9 +371,6 @@ impl CursorHarness {
         if self.service().running() {
             return Ok(());
         }
-        self.service()
-            .retire_previous_registration(&self.inner.store)
-            .await?;
         let managed_installation = self.service().needs_installation()?;
         if !managed_installation && self.inner.native.has_restore_record()? {
             self.inner.native.disable().await?;
@@ -404,9 +400,6 @@ impl CursorHarness {
     }
 
     async fn disable_inner(&self) -> Result<()> {
-        self.service()
-            .retire_previous_registration(&self.inner.store)
-            .await?;
         let managed_installation = self.service().needs_installation().unwrap_or(true);
         let stopped = self.service().stop().await;
         if !managed_installation && !self.inner.native.has_restore_record()? {

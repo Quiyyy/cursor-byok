@@ -25,7 +25,7 @@ function modelAdapter(module, {operation,payload}) {
 // Transport for the service process. The guest sees only the JSON events.
 export async function serveStdio() {
   const lines=createInterface({input:process.stdin, crlfDelay:Infinity});
-  let service, adapter, sources, installation, plan;
+  let service, adapter, sources, installation;
   try {
     for await (const line of lines) {
       let id;
@@ -37,22 +37,13 @@ export async function serveStdio() {
         let result;
         if (request.init) {
           const declaration = sources['byok-package.json'] ? JSON.parse(sources['byok-package.json']) : undefined;
-          plan=service.call('dispatch',[{type:'plan',version:1,protocols:[1,2],installation,declaration}]);
-          result=plan;
+          result=service.call('dispatch',[{type:'plan',version:2,protocols:[2],installation,declaration}]);
         } else if (request.event?.type === 'modelAdapter') {
           adapter ??= await loadJsonModule(sources,'cursor-adapter.mjs');
           result = modelAdapter(adapter, request.event);
-        } else if (plan?.version === 1 && request.event?.type === 'exchange' && request.event.message?.method === 'select') {
-          // The original bridge selected the configured id directly. Adapt v1
-          // snapshots to the model-scoped exchange without changing their code.
-          result={select:request.event.message.id};
-        } else if (plan?.version === 1 && request.event?.type === 'providerCatalog') {
-          if (sources['cursor-adapter.mjs']) adapter ??= await loadJsonModule(sources,'cursor-adapter.mjs');
-          result = adapter?.type('providerCatalog') === 'function'
-            ? adapter.call('providerCatalog',[request.event.models]) : {object:'list',data:request.event.models};
         } else {
           const event=request.event;
-          result=service.call('dispatch',[plan?.version===2 && ['start','check'].includes(event.type) ? {...event,installation} : event]);
+          result=service.call('dispatch',[['start','check'].includes(event.type) ? {...event,installation} : event]);
         }
         process.stdout.write(JSON.stringify({id,result})+'\n');
       } catch(error) {

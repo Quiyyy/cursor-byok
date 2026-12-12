@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import fs from 'node:fs';
 
 test('one standalone service process runs edited modules and exits on host EOF', async t => {
-  const runtime = fileURLToPath(new URL('./runtime.bundle.mjs', import.meta.url));
+  const runtime = fileURLToPath(new URL('./runtime.mjs', import.meta.url));
   const child = spawn(process.execPath,[runtime],{stdio:['pipe','pipe','pipe']});
   const exited=once(child,'exit');
   t.after(()=>{ if(child.exitCode===null) child.kill(); });

@@ -41,6 +41,7 @@ cursor-byok/                         # Release source checkout
 │       ├── Cargo.toml              # Rust desktop package version
 │       └── tauri.conf.json         # App version, bundles, and updater configuration
 ├── server/native-agent/            # Native entry integration
+│   ├── quickjs.bundle.mjs          # Shared QuickJS loader for the service and driver
 │   ├── vendor.bundle.mjs           # Dependencies for the editable driver
 │   └── THIRD_PARTY_LICENSES.txt     # Bundled dependency notices
 └── .github/workflows/release.yml    # Release build, signing, and publication

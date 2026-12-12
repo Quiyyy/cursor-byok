@@ -102,8 +102,7 @@ export interface CursorHarnessStatus {
 }
 
 export interface CursorServiceStatus {
-  customized?: boolean;
-  local: boolean;
+  customized: boolean;
   activation?: {
     id: string;
     state: "waiting" | "switching" | "active" | "saved" | "rolledBack" | "failed";

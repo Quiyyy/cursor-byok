@@ -233,7 +233,7 @@ impl CursorHarness {
         let check = tokio::select! {
             _ = cancel.cancelled() => return Err(PreflightError::Other(Error::Cancelled)),
             result = async {
-                let catalog = self.service().check_update_package(native, &app).await?;
+                let catalog = self.service().check_update_package(&app).await?;
                 native.check_candidate_with_catalog(&app, catalog).await
             } => result.map_err(|error| {
                 Error::Config(format!("Cursor {} native compatibility preflight failed: {error}", product.version))

@@ -1,18 +1,19 @@
-use super::super::write_asset;
-use std::path::{Path, PathBuf};
-const SERVICE_RUNTIME: &str = include_str!("../../../cursor-service/runtime.bundle.mjs");
-const NOTICES: &str = include_str!("../../../native-agent/THIRD_PARTY_LICENSES.txt");
+use super::super::{write_asset, QUICKJS};
+use super::Sources;
 use crate::{Error, Result};
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, process::Stdio, time::Duration};
+use std::path::{Path, PathBuf};
+use std::{process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     sync::{mpsc, oneshot},
 };
 use tokio_util::sync::CancellationToken;
 
+const SERVICE_RUNTIME: &str = include_str!("../../../cursor-service/runtime.mjs");
+const NOTICES: &str = include_str!("../../../native-agent/THIRD_PARTY_LICENSES.txt");
+
 type Request = (Value, oneshot::Sender<Result<Value>>);
-pub(super) type Sources = BTreeMap<String, String>;
 
 pub(super) struct Process {
     pub pid: u32,
@@ -25,6 +26,7 @@ fn service_command(dir: &Path, bundled: &Path) -> Result<tokio::process::Command
     std::fs::create_dir_all(dir)?;
     let script = dir.join("runtime.mjs");
     write_asset(&script, SERVICE_RUNTIME)?;
+    write_asset(dir.join("isolate.mjs"), QUICKJS)?;
     write_asset(dir.join("THIRD_PARTY_LICENSES.txt"), NOTICES)?;
     let executable = if let Some(explicit) = std::env::var_os("CURSOR_BYOK_SERVICE_NODE") {
         let path = PathBuf::from(explicit);

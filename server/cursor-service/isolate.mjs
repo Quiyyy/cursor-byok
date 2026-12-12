@@ -3,7 +3,7 @@ import variant from '../../apps/desktop/node_modules/@jitl/quickjs-wasmfile-rele
 
 // Each local program sees JSON messages and its own modules.
 export async function loadJsonModule(sources, entry) {
-  // Source tests use the installed npm asset. The shipped installer is a single file.
+  // Source tests use npm. The shared loader embeds the same WASM for offline use.
   const runtime = typeof __BYOK_QUICKJS_WASM__ === 'undefined' ? variant
     : newVariant(variant, {wasmBinary: () => Buffer.from(__BYOK_QUICKJS_WASM__, 'base64')});
   const engine = await newQuickJSWASMModuleFromVariant(runtime);

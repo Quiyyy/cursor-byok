@@ -148,7 +148,6 @@ async fn service_preflight_and_recovery_use_the_target_build_and_saved_package()
     .unwrap();
     h.start_package().await.unwrap();
     let running = h.service().pid().unwrap();
-    let staged = h.inner.native.staged().unwrap();
     for (version, reason) in [
         ("2.0.0", "unsupported build"),
         ("3.0.0", "different service plan"),
@@ -156,7 +155,7 @@ async fn service_preflight_and_recovery_use_the_target_build_and_saved_package()
         product(&candidate, version);
         let error = h
             .service()
-            .check_update_package(&staged, &candidate)
+            .check_update_package(&candidate)
             .await
             .unwrap_err();
         assert!(error.to_string().contains(reason), "{error}");
@@ -164,7 +163,7 @@ async fn service_preflight_and_recovery_use_the_target_build_and_saved_package()
     product(&candidate, "4.0.0");
     let catalog = h
         .service()
-        .check_update_package(&staged, &candidate)
+        .check_update_package(&candidate)
         .await
         .unwrap()
         .unwrap();
