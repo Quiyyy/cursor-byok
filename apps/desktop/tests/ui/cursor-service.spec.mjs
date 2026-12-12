@@ -1,14 +1,10 @@
 import { test, expect } from "./fixture.mjs";
 import { createHash } from "node:crypto";
-import { once } from "node:events";
 import { readFile, writeFile } from "node:fs/promises";
-import { request } from "node:http";
 import path from "node:path";
-import { json } from "node:stream/consumers";
 
 const control = "/__byok-api__/api/harness/cursor";
 const service = control + "/service";
-const exchangeUrl = "/__byok-native__/exchange";
 
 async function openWorkspace(app) {
   const response = await app.api.post(service + "/workspace", {
@@ -22,44 +18,16 @@ async function serviceStatus(app) {
   return (await app.api.get(service)).json();
 }
 
-const gateway = revision => `
-  export function dispatch(event) {
-    if (event.type === "plan") return {version:2, binding:"native", hostResources:[]};
-    if (event.type === "exchange") return {result:${JSON.stringify(revision)}, select:event.message.id};
-    return {ok:true};
-  }
-`;
-
-async function authHeaders(app) {
-  const file = path.join(app.directory, "native-agent/connection.json");
-  const { apiKey } = JSON.parse(await readFile(file, "utf8"));
-  return { authorization: "Bearer " + apiKey };
-}
-
-test("a gateway-only adapter starts and stops from the takeover switch", async ({ page, app }) => {
-  await writeFile(path.join(await openWorkspace(app), "service.mjs"), gateway("first"));
+test("the takeover switch requires a trusted local certificate", async ({ page, app }) => {
   await page.goto(app.origin + "/__byok-api__/#/cursor-service");
-  await page.getByRole("button", { name: "更多操作" }).click();
-  await page.getByRole("button", { name: "应用修改" }).click();
-  await expect(page.getByRole("button", { name: "恢复默认" })).toBeVisible();
-  await expect(page.getByText("已保存，下次开启接管时生效")).toBeVisible();
-
   const toggle = page.getByRole("switch", { name: "Cursor 接管", exact: true });
   await toggle.click();
-  await expect(toggle).toBeChecked();
-  const live = await (await app.api.get(control + "/status")).json();
-  expect(live).toMatchObject({ integration: "enabled", ca: "not_required", proxy_url: null });
-  const headers = await authHeaders(app);
-  const id = "byok:" + app.model.model_hash;
-  expect((await app.api.post(exchangeUrl, { data: { id } })).status()).toBe(401);
-  const exchange = await app.api.post(exchangeUrl, { headers, data: { id } });
-  expect(exchange.ok(), await exchange.text()).toBeTruthy();
-  expect((await exchange.json()).model.id).toBe(id);
-  expect((await app.api.post(exchangeUrl, { headers, data: { id: "byok:missing" } })).status()).toBe(400);
-  await toggle.click();
+  const setup = page.getByRole("dialog", { name: "准备 Cursor 接入" });
+  await expect(setup.getByText("本地证书", { exact: true })).toBeVisible();
+  await expect(setup.getByRole("button", { name: "初始化 CA", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(setup).toHaveCount(0);
   await expect(toggle).not.toBeChecked();
-  expect((await app.api.post(exchangeUrl, { headers, data: { id } })).status()).toBe(403);
-  await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
 test("the sidebar opens the service workspace and a failed verification preserves its draft", async ({ page, app }) => {
@@ -99,51 +67,6 @@ test("the sidebar opens the service workspace and a failed verification preserve
   expect(after.customized).toBe(false);
   expect(await readFile(source, "utf8")).toBe("// local draft");
   await expect(verify).toBeEnabled();
-});
-
-test("the page follows an external activation while a request is in flight", async ({ page, app }) => {
-  const file = path.join(await openWorkspace(app), "service.mjs");
-  const send = action => app.api.post(service, {
-    headers: { "content-type": "application/json" }, data: JSON.stringify(action),
-  });
-  await writeFile(file, gateway("first"));
-  expect((await send("apply")).ok()).toBeTruthy();
-  await page.goto(app.origin + "/__byok-api__/#/cursor-service");
-  const toggle = page.getByRole("switch", { name: "Cursor 接管", exact: true });
-  await expect(toggle).not.toBeChecked();
-  await toggle.click();
-  await expect(toggle).toBeChecked();
-
-  const headers = await authHeaders(app);
-  await writeFile(file, "this is not a module!");
-  expect((await send("activate")).ok()).toBe(false);
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await expect(page.getByText("适配未生效", { exact: true })).toBeVisible({ timeout: 8500 });
-  await writeFile(file, gateway("second"));
-
-  // The server sends 100 Continue when it starts reading the request body.
-  const held = request(app.origin + exchangeUrl, {
-    method: "POST", headers: { ...headers, "content-type": "application/json", expect: "100-continue" },
-  });
-  try {
-    await once(held, "continue", { signal: AbortSignal.timeout(5000) });
-    expect((await send("activate")).ok()).toBeTruthy();
-    await expect(page.getByText("当前请求结束后自动切换")).toBeVisible({ timeout: 8500 });
-    await expect(page.getByRole("button", { name: "复制 Agent 指令" })).toBeDisabled();
-  } finally {
-    held.end("{}");
-  }
-  const [reply] = await once(held, "response");
-  expect((await json(reply)).result).toBe("first");
-  await expect(page.getByText("新适配已生效")).toBeVisible();
-  await expect(page.getByRole("button", { name: "更多操作" })).toHaveAttribute("aria-expanded", "false");
-  await expect(toggle).toBeChecked();
-  // Restoring the built-in adapter would acquire managed installation access.
-  expect((await send("builtin")).status()).toBe(409);
-  const next = await app.api.post(exchangeUrl, { headers, data: {} });
-  expect((await next.json()).result).toBe("second");
-  await toggle.click();
-  await expect(toggle).not.toBeChecked();
 });
 
 test("copying agent instructions prepares the real workspace without opening the file manager", async ({ page, app }) => {
@@ -267,8 +190,12 @@ test("the page distinguishes a failed activation from a rollback and a deferred 
   await expect(main.getByRole("alert")).toContainText("Recovery failed for fixture");
   await expect(main.getByText("适配未生效", { exact: true })).toBeVisible();
   await expect(main.getByText("切换失败，已回到原版本", { exact: true })).toHaveCount(0);
-  state.activation = { id: "fixed", state: "active" };
+  state.activation = { id: "fixed", state: "waiting" };
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(main.getByText("当前请求结束后自动切换")).toBeVisible();
+  await expect(main.getByRole("button", { name: "复制 Agent 指令" })).toBeDisabled();
+  state.activation = { id: "fixed", state: "active" };
+  state.pid++;
   await expect(main.getByText("新适配已生效", { exact: true })).toBeVisible();
   await expect(main.getByRole("alert")).toHaveCount(0);
   await expect(main.getByText("如果修改了原生驱动，可能还需要重启 Cursor。", { exact: true })).toBeVisible();

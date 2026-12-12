@@ -210,7 +210,7 @@ export function installDemoApi() {
     if (path.startsWith("/llm-calls/")) return json(createCallDetail(path.slice("/llm-calls/".length)));
     if (path === "/harness/cursor/status") return json(harnessStatus);
     if (path === "/harness/cursor/service" && method === "GET") return json({
-      binding: "native", customized: false, hasWorkspace: false, workspace: "",
+      customized: false, hasWorkspace: false, workspace: "",
       pendingActivation: false, recoveryPending: false, pid: null,
     });
     if (method === "POST" && (path === "/desktop/open-cursor-service"

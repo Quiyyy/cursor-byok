@@ -179,12 +179,12 @@ impl NativeAgent {
         self.inner.adapter.read().source.clone()
     }
     pub(super) fn reload_adapter(&self) -> Result<()> {
-        let source = Selection::load_native(&self.service_directory())?;
+        let source = Selection::load(&self.service_directory())?;
         *self.inner.adapter.write() = LoadedAdapter::new(source);
         Ok(())
     }
     pub(super) fn staged(&self) -> Result<Self> {
-        Ok(self.for_activation(Selection::load_native(&self.service_directory())?))
+        Ok(self.for_activation(Selection::load(&self.service_directory())?))
     }
 
     pub(super) fn service_directory(&self) -> PathBuf {
@@ -212,7 +212,6 @@ impl NativeAgent {
                 .unwrap_or_else(|| driver::Driver::bundled().id.clone()),
         );
         hash.update(include_bytes!("../../cursor-service/service.mjs"));
-        hash.update(include_bytes!("../../cursor-service/byok-package.json"));
         hash.update(include_bytes!("../../cursor-service/runtime.mjs"));
         hash.update(super::QUICKJS);
         if let Some(source) = &adapter.source {
@@ -362,7 +361,7 @@ impl NativeAgent {
     pub fn managed() -> Result<Self> {
         let app = installed_app_path()?;
         let directory = crate::config::managed_data_dir()?.join("native-agent");
-        let source = Selection::load_native(&directory.join("service"))?;
+        let source = Selection::load(&directory.join("service"))?;
         Ok(Self::with_adapter(
             app,
             directory,
@@ -592,11 +591,7 @@ impl NativeAgent {
             Err(e) => Err(e.into()),
         }
     }
-    pub(super) fn write_connection(
-        &self,
-        enabled: bool,
-        address: Option<std::net::SocketAddr>,
-    ) -> Result<()> {
+    fn write_connection(&self, enabled: bool, address: Option<std::net::SocketAddr>) -> Result<()> {
         self.write_driver_connection(enabled, address, None)
     }
     fn write_driver_connection(

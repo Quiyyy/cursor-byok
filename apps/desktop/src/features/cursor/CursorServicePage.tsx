@@ -197,7 +197,7 @@ export function CursorServicePage() {
             {status.managedDriver && <span>{t("兼容驱动 {version}", { version: status.managedDriver.version })}</span>}
           </div>}
           {issue && <p className={styles.error} role="alert">{issue}</p>}
-          {status?.managedDriver && activation?.state === "active" && !needsRecovery &&
+          {activation?.state === "active" && !needsRecovery &&
             <p>{t("如果修改了原生驱动，可能还需要重启 Cursor。")}</p>}
           <div className={styles.buttons}>
             <Button variant="primary" disabled={busy} onClick={() => void run("copy")}>{t("复制 Agent 指令")}</Button>

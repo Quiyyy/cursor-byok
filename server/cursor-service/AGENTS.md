@@ -11,6 +11,6 @@
 - 模型菜单与发现 → `model-picker.mjs`
 - 模型 RPC、默认模型与更新 → `cursor-adapter.mjs`
 - 结构识别与原生接入 → `structure.mjs`、`driver/`
-- 协商与启停 → `service.mjs`、`byok-package.json`
+- 选模与启停 → `service.mjs`
 
 按需运行 `node byok.cjs guide` 查接口、`node byok.cjs installation` 查构建、`node byok.cjs reference 文件名` 查默认源码。不要修改命令本身、Cursor 安装或 BYOK 数据。

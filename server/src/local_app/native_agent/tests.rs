@@ -93,6 +93,7 @@ async fn fixture() -> (tempfile::TempDir, crate::store::Store, axum::Router) {
             installed: Mutex::new(None),
         }),
     };
+    let external = crate::api::byok::router(store.clone(), plugins.clone(), provider.clone(), None);
     let router = crate::api::byok::native_router(
         store.clone(),
         plugins,
@@ -105,7 +106,42 @@ async fn fixture() -> (tempfile::TempDir, crate::store::Store, axum::Router) {
         ),
         agent,
     );
-    (directory, store, router)
+    (directory, store, router.merge(external))
+}
+
+#[tokio::test]
+async fn native_namespace_never_forwards_unknown_routes_to_cursor() {
+    let (_directory, _store, gateway) = fixture().await;
+    let router = Router::new()
+        .fallback(|| async { StatusCode::BAD_GATEWAY })
+        .merge(gateway);
+    for (method, path, expected) in [
+        ("POST", "/__byok-native__/exchange", StatusCode::NOT_FOUND),
+        ("GET", "/__byok-native__/", StatusCode::NOT_FOUND),
+        (
+            "POST",
+            "/__byok-native__/models/byok:test/unknown",
+            StatusCode::NOT_FOUND,
+        ),
+        ("GET", "/byok/v1/models", StatusCode::FORBIDDEN),
+        (
+            "POST",
+            "/cursor.v1.Service/Whatever",
+            StatusCode::BAD_GATEWAY,
+        ),
+    ] {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("authorization", "Bearer native-test-key")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            router.clone().oneshot(request).await.unwrap().status(),
+            expected,
+            "{path}"
+        );
+    }
 }
 
 #[tokio::test]

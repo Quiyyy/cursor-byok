@@ -113,71 +113,60 @@ async fn service_preflight_and_recovery_use_the_target_build_and_saved_package()
     let mut sources = CursorHarness::service_reference();
     sources
         .retain(|key, _| !key.contains('/') && (key.ends_with(".mjs") || key.ends_with(".json")));
-    let plan: serde_json::Value = serde_json::from_str(&sources["byok-package.json"]).unwrap();
-    sources.insert("service.mjs".into(), r#"
+    sources.insert(
+        "service.mjs".into(),
+        r#"
         let version;
         export function dispatch(e) {
             switch (e.type) {
-                case "plan":
-                    version = e.installation.product.version;
-                    if (version === "3.0.0") return {...e.declaration, hostResources:[]};
-                    return e.declaration;
                 case "check":
-                    if (e.installation.product.version === "2.0.0") throw Error("unsupported build");
+                    version = e.installation.product.version;
+                    if (version === "2.0.0") throw Error("unsupported build");
                     return {ok:true};
                 case "start":
                     if (e.installation.product.version !== version) throw Error("wrong build");
                     return {ok:true};
                 case "exchange":
-                    if (e.message.method === "select") return {select:e.message.id};
-                    return {result:version};
+                    return {select:e.message.id};
                 case "providerCatalog": return {object:"list",data:e.models,version};
                 case "stop": return {ok:true};
             }
         }
-    "#.into());
+    "#
+        .into(),
+    );
     let service_root = h.inner.native.service_directory();
     std::fs::create_dir_all(&service_root).unwrap();
     std::fs::write(
         service_root.join("selected.json"),
         json!({
-            "plan":plan, "sources":sources, "native_aliases":{}
+            "sources":sources, "native_aliases":{}
         })
         .to_string(),
     )
     .unwrap();
     h.start_package().await.unwrap();
     let running = h.service().pid().unwrap();
-    for (version, reason) in [
-        ("2.0.0", "unsupported build"),
-        ("3.0.0", "different service plan"),
-    ] {
-        product(&candidate, version);
-        let error = h
-            .service()
-            .check_update_package(&candidate)
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains(reason), "{error}");
-    }
-    product(&candidate, "4.0.0");
-    let catalog = h
+    product(&candidate, "2.0.0");
+    let error = h
         .service()
         .check_update_package(&candidate)
         .await
-        .unwrap()
-        .unwrap();
+        .unwrap_err();
+    assert!(error.to_string().contains("unsupported build"), "{error}");
+    product(&candidate, "4.0.0");
+    let catalog = h.service().check_update_package(&candidate).await.unwrap();
     assert_eq!(catalog["version"], "4.0.0");
     assert_eq!(h.service().pid(), Some(running));
-    let version = || h.model_exchange(json!({"method":"version"}), json!([]));
-    assert_eq!(version().await.unwrap()["result"], "1.0.0");
+    let version = || h.native_provider_catalog(json!({"id":"test"}));
+    assert_eq!(version().await.unwrap()["version"], "1.0.0");
 
     // A live installation and an interrupted one with no surviving process
     // must both serve requests for the newly installed build.
     product(app, "4.0.0");
     for _ in 0..2 {
         h.restart_update_package().await.unwrap();
-        assert_eq!(version().await.unwrap()["result"], "4.0.0");
+        assert_eq!(version().await.unwrap()["version"], "4.0.0");
         h.service().stop().await.unwrap();
     }
 }

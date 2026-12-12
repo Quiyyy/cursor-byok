@@ -10,7 +10,6 @@ use super::{CursorHarness, NativeAgent};
 use crate::{Error, Result};
 use parking_lot::{Mutex, RwLock};
 use process::Process;
-
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{fs, path::PathBuf, sync::Arc};
@@ -21,84 +20,49 @@ use workspace::{default_workspace, read};
 pub(super) type Sources = std::collections::BTreeMap<String, String>;
 
 const ENTRY: &str = "service.mjs";
-const MANIFEST: &str = "byok-package.json";
-const DEFAULT_MANIFEST: &str = include_str!("../../../cursor-service/byok-package.json");
 const BUILTIN: &str = include_str!("../../../cursor-service/service.mjs");
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum Binding {
-    Native,
-}
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-enum HostResource {
-    ManagedInstallation,
-}
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(super) struct Plan {
-    version: u32,
-    binding: Binding,
-    host_resources: Vec<HostResource>,
-}
-impl Plan {
-    fn validate(&self) -> Result<()> {
-        if self.version != 2 || self.host_resources.len() > 1 {
-            return Err(Error::Config("Unsupported Cursor service protocol".into()));
-        }
-        Ok(())
-    }
-
-    fn needs_installation(&self) -> bool {
-        self.host_resources
-            .contains(&HostResource::ManagedInstallation)
-    }
-
-    fn authorized(self, sources: &Sources) -> Result<Self> {
-        self.validate()?;
-        if self.needs_installation() {
-            let declaration = sources
-                .get(MANIFEST)
-                .ok_or_else(|| Error::Config("Missing byok-package.json".into()))?;
-            let declared: Plan = serde_json::from_str(declaration)?;
-            declared.validate()?;
-            if !declared.needs_installation() {
-                return Err(Error::Config(
-                    "Package requested managedInstallation outside its resource declaration".into(),
-                ));
-            }
-        }
-        Ok(self)
-    }
-}
-
 const SELECTED: &str = "selected.json";
+
+// The preview could save a selection that explicitly declined installation.
+// Clear the persisted switch before archiving it, leaving the draft untouched.
+pub(crate) async fn retire_gateway_selection(store: &crate::store::Store) -> Result<()> {
+    let root = crate::config::managed_data_dir()?.join("native-agent/service");
+    retire_gateway_snapshot(store, &root).await
+}
+
+async fn retire_gateway_snapshot(
+    store: &crate::store::Store,
+    root: &std::path::Path,
+) -> Result<()> {
+    let path = root.join(SELECTED);
+    if let Some(raw) = read(&path)? {
+        if serde_json::from_str::<Value>(&raw)?["plan"]["hostResources"] == json!([]) {
+            store.set_cursor_takeover_enabled(false).await?;
+            fs::rename(
+                path,
+                root.join(format!("retired-gateway-{}.json", uuid::Uuid::new_v4())),
+            )?;
+        }
+    }
+    Ok(())
+}
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Selection {
     pub sources: Sources,
-    plan: Plan,
-    pub native_aliases: Option<crate::cursor::model_rpc::ModelRpcAliases>,
+    pub native_aliases: crate::cursor::model_rpc::ModelRpcAliases,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub driver: Option<ReleaseRef>,
 }
 
 impl Selection {
-    fn load(root: &std::path::Path) -> Result<Option<Self>> {
+    pub(super) fn load(root: &std::path::Path) -> Result<Option<Self>> {
         let Some(raw) = read(&root.join(SELECTED))? else {
             return Ok(None);
         };
-        let saved: Self = serde_json::from_str(&raw)?;
-        saved.plan.validate()?;
-        Ok(Some(saved))
-    }
-
-    pub(super) fn load_native(root: &std::path::Path) -> Result<Option<Self>> {
-        Ok(Self::load(root)?.filter(Self::has_native_adapter))
-    }
-
-    pub(super) fn has_native_adapter(&self) -> bool {
-        self.plan.needs_installation() && self.native_aliases.is_some()
+        let mut selected: Self = serde_json::from_str(&raw)?;
+        selected.sources.remove("byok-package.json");
+        Ok(Some(selected))
     }
 
     fn is_default(&self) -> bool {
@@ -110,14 +74,12 @@ fn builtin() -> Selection {
     Selection {
         driver: None,
         sources: default_sources(),
-        native_aliases: None,
-        plan: serde_json::from_str(DEFAULT_MANIFEST).expect("shipped service declaration"),
+        native_aliases: Default::default(),
     }
 }
 fn default_sources() -> Sources {
     let mut sources = NativeAgent::default_service_adapter_sources();
     sources.insert(ENTRY.into(), BUILTIN.into());
-    sources.insert(MANIFEST.into(), DEFAULT_MANIFEST.into());
     sources
 }
 
@@ -135,23 +97,6 @@ pub(super) struct ServiceHost {
     activation: RwLock<Option<activation::Activation>>,
 }
 impl Process {
-    /// Both activation and draft checks negotiate the installed version
-    /// before opening a session. A preview never becomes the active process.
-    async fn begin(&self, plan: &Plan, preview: bool) -> Result<Value> {
-        let version = plan.version;
-        let result = self
-            .event(json!({"type":"check","version":version,"dryRun":true}))
-            .await?;
-        ack(&result)?;
-        let report = result.get("report").cloned().unwrap_or(Value::Null);
-        let mut start = json!({"type":"start","version":version});
-        if preview {
-            start["dryRun"] = json!(true);
-        }
-        ack(&self.event(start).await?)?;
-        Ok(report)
-    }
-
     async fn check_managed_binding(&self) -> Result<Value> {
         let id = "byok:check";
         let model = json!({
@@ -164,12 +109,7 @@ impl Process {
                 "type":"exchange","message":{"method":"select","id":id}, "models":[model]
             }))
             .await?;
-        let selection: crate::api::byok::ExchangeReply = serde_json::from_value(reply)?;
-        if selection.select.as_deref() != Some(id) {
-            return Err(Error::Protocol(
-                "Managed model selection must return the requested model id".into(),
-            ));
-        }
+        crate::api::byok::validate_selection(reply, id)?;
         self.event(json!({"type":"providerCatalog","models":[{
             "id":"gpt-5.4","object":"model","api_types":["openai_responses"],"capabilities":{
                 "context_length":200000, "supports_tool_use":true, "supports_streaming":true,
@@ -201,12 +141,6 @@ impl ServiceHost {
             .as_ref()
             .is_some_and(|v| !v.process.exited.is_cancelled())
     }
-    pub(super) fn needs_installation(&self) -> Result<bool> {
-        if let Some(running) = self.active.read().as_ref() {
-            return Ok(running.selection.plan.needs_installation());
-        }
-        Ok(self.selected()?.plan.needs_installation())
-    }
     pub fn pid(&self) -> Option<u32> {
         self.active
             .read()
@@ -221,15 +155,6 @@ impl ServiceHost {
     }
     pub(super) fn saved_change_waiting(&self) -> Result<bool> {
         Ok(self.running() && self.pending_activation(&self.selected()?))
-    }
-    pub(super) fn supports_update_management(&self) -> Result<bool> {
-        let next = self.selected()?.plan;
-        Ok(next.needs_installation()
-            && self
-                .active
-                .read()
-                .as_ref()
-                .is_none_or(|r| r.selection.plan.needs_installation()))
     }
     fn restore_default(&self, native: &NativeAgent) -> Result<()> {
         // If this profile has only a saved selection, expose its source before
@@ -253,20 +178,21 @@ impl ServiceHost {
         &self,
         app: &std::path::Path,
         sources: &Sources,
-    ) -> Result<(Plan, Value, Option<Value>)> {
-        let (process, plan) =
-            Process::open(&self.root, app, &NativeAgent::node_executable(app), sources).await?;
+    ) -> Result<(Value, Value)> {
+        let (process, report) = Process::open(
+            &self.root,
+            app,
+            &NativeAgent::node_executable(app),
+            sources,
+            true,
+        )
+        .await?;
         let checked = async {
-            let report = process.begin(&plan, true).await?;
-            let catalog = if plan.needs_installation() {
-                Some(process.check_managed_binding().await?)
-            } else {
-                None
-            };
+            let catalog = process.check_managed_binding().await?;
             ack(&process
-                .event(json!({"type":"stop","version":plan.version,"dryRun":true}))
+                .event(json!({"type":"stop","version":2,"dryRun":true}))
                 .await?)?;
-            Ok((plan, report, catalog))
+            Ok((report, catalog))
         }
         .await;
         process.close().await;
@@ -283,23 +209,14 @@ impl ServiceHost {
     }
     async fn launch(&self, native: &NativeAgent, selection: Selection) -> Result<Arc<Running>> {
         let app = native.app_path();
-        let (process, plan) = Process::open(
+        let (process, _) = Process::open(
             &self.root,
             app,
             &NativeAgent::node_executable(app),
             &selection.sources,
+            false,
         )
         .await?;
-        if plan != selection.plan {
-            process.close().await;
-            return Err(Error::Config(
-                "Service plan changed since validation".into(),
-            ));
-        }
-        if let Err(error) = process.begin(&plan, false).await {
-            process.close().await;
-            return Err(error);
-        }
         Ok(Arc::new(Running {
             process,
             selection,
@@ -325,8 +242,7 @@ impl Running {
         } else {
             tokio::time::timeout(
                 std::time::Duration::from_secs(3),
-                self.process
-                    .event(json!({"type":"stop","version":self.selection.plan.version})),
+                self.process.event(json!({"type":"stop","version":2})),
             )
             .await
             .unwrap_or_else(|_| Err(Error::Config("Cursor service stop timed out".into())))
@@ -362,8 +278,8 @@ impl ModelAdapter {
             .await
             .copied()
     }
-    pub(crate) fn aliases(&self) -> Option<&crate::cursor::model_rpc::ModelRpcAliases> {
-        self.0.selection.native_aliases.as_ref()
+    pub(crate) fn aliases(&self) -> &crate::cursor::model_rpc::ModelRpcAliases {
+        &self.0.selection.native_aliases
     }
 }
 impl CursorHarness {
@@ -442,22 +358,20 @@ impl CursorHarness {
         let customized = saved.is_some();
         let selected = saved.unwrap_or_else(builtin);
         let pending_activation = service.pending_activation(&selected);
-        let managed_driver = selected.plan.needs_installation().then(|| {
-            selected
-                .driver
-                .unwrap_or_else(|| Driver::bundled().identity())
-        });
+        let managed_driver = selected
+            .driver
+            .unwrap_or_else(|| Driver::bundled().identity());
         Ok(json!({
             "customized":customized, "pendingActivation":pending_activation,
             "managedDriver":managed_driver, "workspace":service.workspace(),
             "hasWorkspace":service.workspace().join(ENTRY).is_file(),
-            "binding":"native", "pid":service.pid(), "activation": *service.activation.read(),
+            "pid":service.pid(), "activation": *service.activation.read(),
             "recoveryPending":(!service.running() && self.inner.native.has_restore_record()?)
         }))
     }
     /// Applying persists the next selection. A healthy live process continues
-    /// with the source and resource plan with which it was launched.
-    async fn ensure_selection_can_be_saved(&self, plan: &Plan) -> Result<()> {
+    /// using its original source until the next start.
+    async fn ensure_selection_can_be_saved(&self) -> Result<()> {
         let service = self.service();
         if self.inner.update.pending() {
             return Err(Error::Busy(
@@ -466,15 +380,12 @@ impl CursorHarness {
         }
         if service.running()
             && matches!(
-                self.status_for_package().await?.integration,
+                self.status_with_ca(self.inner.ca.state()?)
+                    .await?
+                    .integration,
                 super::IntegrationState::Enabled
             )
         {
-            if plan.needs_installation() && !service.needs_installation()? {
-                return Err(Error::Busy(
-                    "Stop Cursor takeover before adding managed installation access".into(),
-                ));
-            }
             return Ok(());
         }
         if self.inner.store.cursor_takeover_enabled().await?
@@ -528,7 +439,7 @@ impl CursorHarness {
                 result
             }
             "builtin" => {
-                self.ensure_selection_can_be_saved(&builtin().plan).await?;
+                self.ensure_selection_can_be_saved().await?;
                 service.restore_default(&self.inner.native)?;
                 *service.activation.write() = None;
                 if !service.running() {
@@ -544,15 +455,14 @@ impl CursorHarness {
         let service = self.service();
         let native = &self.inner.native;
         let sources = service.draft()?;
-        let (plan, report, catalog) = service
+        let (report, catalog) = service
             .preflight_package(native.app_path(), &sources)
             .await?;
         let save = action != "check";
         let live = service.running();
         let activate = action == "activate" && self.inner.store.cursor_takeover_enabled().await?;
         if activate {
-            // A broken old adapter may leave the original takeover intent on.
-            // A repair may replace it within its existing resource declaration.
+            // A failed startup may leave takeover enabled without a live service.
             if self.inner.update.pending()
                 || (!live
                     && (native.has_restore_record()?
@@ -563,35 +473,19 @@ impl CursorHarness {
                     "Complete the interrupted recovery before activating the adapter".into(),
                 ));
             }
-            if plan.needs_installation() != service.needs_installation()? {
-                return Err(Error::Busy(
-                    "Stop takeover before changing the package's installation access".into(),
-                ));
-            }
-            if !live && plan.needs_installation() {
+            if !live {
                 self.ensure_native_prerequisites(
                     self.inner.store.cursor_update_settings().await?.enabled,
                 )?;
             }
         } else if save {
-            self.ensure_selection_can_be_saved(&plan).await?;
+            self.ensure_selection_can_be_saved().await?;
         }
-        let (driver, aliases, checked) = if let Some(catalog) = catalog {
-            let driver = native.draft_driver()?;
-            let (aliases, checked) = native
-                .verify_service_adapter(&sources, &driver, catalog)
-                .await?;
-            (Some(driver), Some(aliases), checked)
-        } else {
-            if save && self.inner.store.cursor_update_settings().await?.enabled {
-                return Err(Error::Config("Turn off BYOK management of Cursor updates before applying a package without managedInstallation".into()));
-            }
-            (None, None, report.clone())
-        };
-        let mut result = json!({
-            "version":plan.version,"binding":plan.binding,"hostResources":plan.host_resources,
-            "driver":driver.as_ref().map(|d|d.identity()),"report":report,"cursor":checked
-        });
+        let driver = native.draft_driver()?;
+        let (aliases, checked) = native
+            .verify_service_adapter(&sources, &driver, catalog)
+            .await?;
+        let mut result = json!({"driver":driver.identity(),"report":report,"cursor":checked});
         if !save {
             return Ok(result);
         }
@@ -601,17 +495,14 @@ impl CursorHarness {
             ));
         }
         let choice = Selection {
-            driver: driver.as_ref().and_then(|d| d.selection_id()),
+            driver: driver.selection_id(),
             sources,
-            plan,
             native_aliases: aliases,
         };
         if activate {
             self.queue_activation(choice, driver);
         } else {
-            if let Some(driver) = driver {
-                driver.retain(native.driver_data())?;
-            }
+            driver.retain(native.driver_data())?;
             service.save_verified(native, &choice)?;
             if !live {
                 native.reload_adapter()?;

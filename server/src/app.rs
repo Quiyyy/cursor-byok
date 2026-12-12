@@ -62,6 +62,7 @@ impl App {
             )),
         );
         let services = CursorServices::new(store.clone(), provider.clone(), Some(plugins.clone()));
+        crate::local_app::cursor_service::retire_gateway_selection(&store).await?;
         let harness = CursorHarness::new(store.clone(), clients.clone())?;
         let shutdown = CancellationToken::new();
         let control = control::ControlState::new(

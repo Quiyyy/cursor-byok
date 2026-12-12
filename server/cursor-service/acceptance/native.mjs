@@ -28,7 +28,7 @@ try {
   fs.mkdirSync(data);
   fs.copyFileSync(fileURLToPath(new URL('./native-turn.cjs', import.meta.url)),path.join(root,'native-turn.cjs'));
   const output = run(host.executable, ['--ignored','--nocapture','--exact','local_app::native_conversation_acceptance::native_conversation'], {
-    cwd:root, timeout:120000,
+    cwd:root, timeout:180000,
     env:{...process.env, BYOK_NATIVE_ACCEPTANCE_KIT:root, CURSOR_APP_DIR:app, CURSOR_BYOK_DATA_DIR:data,
       CURSOR_DATABASE_URL:'sqlite://'+path.join(data,'test.db'), CURSOR_LISTEN_ADDR:'127.0.0.1:0',
       CURSOR_CONSOLE_DIR:undefined, CURSOR_CONSOLE_PROXY:undefined, CURSOR_BYOK_SERVICE_NODE:process.execPath,

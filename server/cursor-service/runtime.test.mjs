@@ -19,7 +19,6 @@ test('one standalone service process runs edited modules and exits on host EOF',
     return JSON.parse(next.value);
   }
   const source=fs.readFileSync(new URL('./service.mjs',import.meta.url),'utf8');
-  const manifest=fs.readFileSync(new URL('./byok-package.json',import.meta.url),'utf8');
   const adapter=`
     export const providerCatalog = rows => ({inventory:rows});
     export function modelQuery({request,models}) {
@@ -36,8 +35,8 @@ test('one standalone service process runs edited modules and exits on host EOF',
       return [...upstream,...local];
     }
   `;
-  assert.deepEqual(await call({id:1,init:{'service.mjs':source,'byok-package.json':manifest,
-    'cursor-adapter.mjs':"export * from './model-picker.mjs';",'model-picker.mjs':adapter}}),{id:1,result:JSON.parse(manifest)});
+  assert.deepEqual(await call({id:1,init:{'service.mjs':source,
+    'cursor-adapter.mjs':"export * from './model-picker.mjs';",'model-picker.mjs':adapter},event:{type:'check',dryRun:true}}),{id:1,result:{ok:true}});
   assert.deepEqual(await call({id:5,event:{type:'exchange',message:{method:'select',id:'byok:x'},models:[{id:'byok:x'}]}}),{id:5,result:{select:'byok:x'}});
   assert.deepEqual(await call({id:2,event:{type:'start'}}),{id:2,result:{ok:true}});
   assert.deepEqual(await call({id:3,event:{type:'providerCatalog',models:[{id:'chosen'}]}}),{id:3,result:{inventory:[{id:'chosen'}]}});

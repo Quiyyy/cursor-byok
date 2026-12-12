@@ -6,7 +6,7 @@ mod output;
 mod protocol;
 mod search;
 pub use native::router as native_router;
-pub(crate) use native::ExchangeReply;
+pub(crate) use native::validate_selection;
 
 use std::sync::Arc;
 

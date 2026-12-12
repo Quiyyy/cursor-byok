@@ -1,26 +1,17 @@
 // Run with CURSOR_BYOK_TEST_SERVER pointing at a locally built cursor-server.
-// The package uses only the gateway. No installed editor, credentials or CA are needed.
+// Uses an isolated editor fixture without registering a proxy or trusting a certificate.
 import assert from 'node:assert/strict';
 import {execFile, spawn} from 'node:child_process';
 import {once} from 'node:events';
 import fs from 'node:fs/promises';
-import {createServer} from 'node:http';
+import {promisify} from 'node:util';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import {setTimeout as delay} from 'node:timers/promises';
 
 const control = '/__byok-api__/api/harness/cursor';
 const service = control + '/service';
-const source = (revision, fail = false) => `
-  export function dispatch(e) {
-    if (e.type === 'plan') return {version:2, binding:'native', hostResources:[]};
-    if (e.type === 'start' && !e.dryRun && ${fail}) throw Error('fixture startup failed');
-    if (e.type === 'exchange') return {result:${JSON.stringify(revision)}};
-    if (e.type === 'providerCatalog') return {object:'list', data:e.models};
-    return {ok:true};
-  }
-`;
+const exec = promisify(execFile);
 
 async function start(t) {
   assert.ok(process.env.CURSOR_BYOK_TEST_SERVER, 'Set CURSOR_BYOK_TEST_SERVER to the built server');
@@ -61,134 +52,70 @@ async function start(t) {
       if (address) { clearTimeout(timer); resolve('http://' + address[1]); }
     });
   });
-  const request = async (route, method = 'GET', value, key) => {
-    const headers = {'content-type':'application/json'};
-    if (key) headers.authorization = 'Bearer ' + key;
-    const res = await fetch(origin + route, {
-      method, headers, body:JSON.stringify(value), signal:AbortSignal.timeout(25000), redirect:'error',
+  const api = async (route, method='GET', value) => {
+    const response = await fetch(origin+route,{
+      method, headers:{'content-type':'application/json'}, body:JSON.stringify(value),
+      signal:AbortSignal.timeout(25000), redirect:'error',
     });
-    if (!res.ok) throw Error(method+' '+route+' HTTP '+res.status+': '+(await res.text()).slice(0,300));
-    return res;
+    assert.ok(response.ok, route+' HTTP '+response.status);
+    return response.json();
   };
-  const api = async (...args) => (await request(...args)).json();
-  const workspace = await api(service+'/workspace', 'POST', null);
-  assert.equal(await fs.realpath(workspace), path.join(root, 'native-agent/service/workspace'));
-  const cli = (...args) => new Promise(resolve => {
-    execFile(process.execPath, ['byok.cjs', ...args], {cwd:workspace, env, windowsHide:true, timeout:25000},
-      (error, stdout, stderr) => resolve({code:error ? error.code : 0, stdout, stderr}));
-  });
-  return {root, api, request, cli, draft:path.join(workspace,'service.mjs')};
+  const workspace = await api(service+'/workspace','POST',null);
+  assert.equal(await fs.realpath(workspace),path.join(root,'native-agent/service/workspace'));
+  const cli = (...args) => exec(process.execPath, ['byok.cjs', ...args], {
+    cwd:workspace,env,windowsHide:true,timeout:25000,
+  }).then(({stdout})=>stdout);
+  return {root,api,cli,workspace};
 }
 
-function result(run, success = true) {
-  assert.ok(Number.isInteger(run.code) && (success ? run.code === 0 : run.code > 0), run.stderr || run.stdout);
-  return JSON.parse(run.stdout);
-}
+test('the CLI checks an editable native driver and only saves while takeover is off', {timeout:60000}, async t=>{
+  const {root,api,cli,workspace} = await start(t);
+  const file = name => path.join(workspace,name);
+  assert.deepEqual((await fs.readdir(workspace)).filter(name=>name.endsWith('.md')), ['AGENTS.md']);
+  assert.match(await cli('guide'), /modelRpcAliases/);
+  assert.equal(await cli('reference','driver/patch.mjs'),await fs.readFile(file('driver/patch.mjs'),'utf8'));
+  assert.equal(JSON.parse(await cli('installation')).product.version,'1.2.3');
 
-test('Agent CLI drains a live stream and rolls back a failed start', {timeout:60000}, async t => {
-  const {root, api, request, cli, draft} = await start(t);
-  const enable = enabled => api(control+'/enabled', 'PUT', {enabled});
-  const files = await fs.readdir(path.dirname(draft));
-  assert.deepEqual(files.filter(name=>name.endsWith('.md')), ['AGENTS.md']);
-  assert.match((await cli('guide')).stdout, /modelRpcAliases/);
-  assert.equal((await cli('reference','driver/patch.mjs')).stdout,
-    await fs.readFile(path.join(path.dirname(draft),'driver','patch.mjs'),'utf8'));
-  assert.equal(result(await cli('installation')).product.version,'1.2.3');
-  // The fixture lacks native extensions. A failed draft check must not install
-  // a persistent copy of the driver or change the selected version.
-  const routeFile = path.join(path.dirname(draft),'driver','route.cjs');
-  await fs.appendFile(routeFile, '\n// local edit\n');
-  const failed = await cli('check');
-  assert.notEqual(failed.code, 0);
-  assert.equal((await api(service)).customized, false);
-  const filesAfterCheck = await fs.readdir(path.join(root,'native-agent'));
-  assert.ok(!filesAfterCheck.includes('driver-code') && !filesAfterCheck.includes('driver-packages'));
-  await fs.writeFile(draft, source('one'));
-  assert.equal(result(await cli('activate')).activation.state, 'saved');
-  assert.equal((await api(control+'/status')).integration, 'disabled');
-  const initial = await enable(true);
-  assert.equal(initial.ca, 'not_required');
-  const {apiKey} = JSON.parse(await fs.readFile(path.join(root, 'native-agent/connection.json'), 'utf8'));
-  const current = async () => (await api('/__byok-native__/exchange','POST',{},apiKey)).result;
-  assert.equal(await current(), 'one');
+  // The real driver must fail on an installation with no native extensions.
+  await fs.appendFile(file('driver/route.cjs'),'\n// local edit\n');
+  await assert.rejects(cli('check'), /Cursor native entry/);
+  assert.equal((await api(service)).customized,false);
 
-  let calls = 0;
-  const resume = Promise.withResolvers();
-  const provider = createServer(async (req,res) => {
-    req.resume();
-    calls++;
-    res.writeHead(200, {'content-type':'text/event-stream'});
-    const chunk = (content, finish_reason = null) => 'data: ' + JSON.stringify({
-      id:'test', object:'chat.completion.chunk', model:'stream-test',
-      choices:[{index:0,delta:{content},finish_reason}],
-    }) + '\n\n';
-    res.write(chunk('before-switch'));
-    await resume.promise;
-    res.end(chunk('after-switch', 'stop') + 'data: [DONE]\n\n');
-  });
-  provider.listen(0, '127.0.0.1');
-  await once(provider, 'listening');
-  t.after(() => { resume.resolve(); provider.closeAllConnections(); provider.close(); });
-  const [registered] = await api('/__byok-api__/api/models','POST',{models:[{
-    type:'openai', model_id:'stream-test', display_name:'Stream', openai_endpoint:'/v1/chat/completions',
-    base_url:'http://127.0.0.1:'+provider.address().port+'/v1', api_key:'fixture', tooltip_data:'test',
-  }]});
-  const route = '/__byok-native__/models/'+encodeURIComponent('byok:'+registered.model_hash)+'/v1/chat/completions';
-  const response = await request(route,'POST',{model:'stream-test',stream:true,messages:[{role:'user',content:'hello'}]},apiKey);
-  const stream = response.body.getReader();
-  const decoder = new TextDecoder();
-  let body = '';
-  while (!body.includes('before-switch')) {
-    const part = await stream.read();
-    assert.equal(part.done,false,'stream closed before the first reply');
-    body += decoder.decode(part.value);
-  }
-  await fs.writeFile(draft, source('two'));
-  const pending = cli('activate');
-  const end = Date.now()+10000;
-  while ((await api(service)).activation?.state !== 'waiting') {
-    assert.ok(Date.now()<end, 'expected waiting until the model stream completes');
-    await delay(50);
-  }
-  const during = result(await cli('status'));
-  assert.equal(during.activation.state,'waiting');
-  assert.equal(during.pid,initial.service_pid);
-  // Later saves must not sneak into a preflighted activation.
-  await fs.writeFile(draft,source('not validated'));
-  const repeat=await cli('activate');
-  assert.notEqual(repeat.code,0);
-  assert.equal((await api(service)).activation.id,during.activation.id);
-  resume.resolve();
-  for (;;) {
-    const part = await stream.read();
-    if (part.done) break;
-    body += decoder.decode(part.value);
-  }
-  assert.match(body, /before-switch[\s\S]*after-switch[\s\S]*\[DONE\]/);
-  assert.equal(calls,1);
-  assert.equal(result(await pending).activation.state,'active');
-  assert.equal(await current(),'two');
+  // Stand in for Cursor's private installation only. Exercise the real service,
+  // driver launcher, model binding, selection storage and CLI status.
+  const driver = `
+    import {readFileSync} from 'node:fs';
+    import {builtin} from './vendor.bundle.mjs';
+    const {payload} = JSON.parse(readFileSync(0,'utf8'));
+    if (process.argv[4] !== 'check-adapter' || !payload.providerCatalog.data.length) throw Error('unexpected check');
+    const version = '1.2.3';
+    console.log(JSON.stringify({version,commit:'fixture',modelRpcAliases:{},defaultModelRequestFields:{},
+      updateRequest:builtin.updateRequest({version})}));
+  `;
+  await fs.writeFile(file('driver/install.mjs'),driver);
+  assert.equal(JSON.parse(await cli('check')).cursor.version,'1.2.3');
+  const files = await fs.readdir(path.join(root,'native-agent'));
+  assert.ok(!files.includes('driver-code') && !files.includes('driver-packages'));
 
-  const broken = source('three',true);
-  await fs.writeFile(draft,broken);
-  result(await cli('check'));
-  const rollback = result(await cli('activate'),false);
-  assert.equal(rollback.activation.state,'rolledBack');
-  assert.match(rollback.activation.message,/fixture startup failed/);
-  assert.equal((await api(service)).activation.state,'rolledBack');
-  assert.equal(await current(),'two');
-  assert.equal(await fs.readFile(draft,'utf8'),broken);
-  assert.equal((await enable(false)).integration,'disabled');
-  assert.equal((await enable(true)).integration,'enabled');
-  assert.equal(await current(),'two');
-  await fs.writeFile(draft,source('deferred'));
-  await api(service,'POST','apply');
-  assert.equal((await api(service)).pendingActivation,true);
-  await enable(true);
-  assert.equal(await current(),'two');
-  await enable(false);
-  await enable(true);
-  assert.equal(await current(),'deferred');
-  assert.equal((await api(service)).pendingActivation,false);
-  assert.equal((await enable(false)).integration,'disabled');
+  // A gateway-only draft must not be silently reinterpreted as permission to install.
+  const retired = file('byok-package.json');
+  await fs.writeFile(retired,JSON.stringify({version:2,binding:'native',hostResources:[]}));
+  await assert.rejects(cli('activate'));
+  assert.equal((await api(service)).customized,false);
+  await fs.unlink(retired);
+
+  const saved = JSON.parse(await cli('activate'));
+  assert.equal(saved.activation.state,'saved');
+  assert.equal(saved.integration,'disabled');
+  assert.equal(saved.pid,null);
+  assert.equal(saved.customized,true);
+  const broken = 'throw Error("invalid draft")';
+  await fs.writeFile(file('service.mjs'),broken);
+  await assert.rejects(cli('activate'), /invalid draft/);
+  const status = JSON.parse(await cli('status'));
+  assert.equal(status.activation.state,'failed');
+  assert.equal(status.managedDriver.sha256,saved.managedDriver.sha256);
+  assert.equal((await api(service,'POST','builtin')).customized,false);
+  assert.equal(await fs.readFile(file('service.mjs'),'utf8'),broken);
+  assert.equal(await fs.readFile(file('driver/install.mjs'),'utf8'),driver);
 });

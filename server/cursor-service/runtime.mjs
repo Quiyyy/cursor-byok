@@ -32,13 +32,14 @@ export async function serveStdio() {
       try {
         const request=JSON.parse(line);
         id=request.id;
-        if (request.init && !service) { sources=request.init; installation=request.installation; service=await loadJsonModule(sources,'service.mjs'); }
-        if (!service || service.type('dispatch')!=='function') throw Error('service.mjs must export dispatch(event)');
-        let result;
         if (request.init) {
-          const declaration = sources['byok-package.json'] ? JSON.parse(sources['byok-package.json']) : undefined;
-          result=service.call('dispatch',[{type:'plan',version:2,protocols:[2],installation,declaration}]);
-        } else if (request.event?.type === 'modelAdapter') {
+          sources=request.init;
+          installation=request.installation;
+          service=await loadJsonModule(sources,'service.mjs');
+          if (service.type('dispatch')!=='function') throw Error('service.mjs must export dispatch(event)');
+        }
+        let result;
+        if (request.event.type === 'modelAdapter') {
           adapter ??= await loadJsonModule(sources,'cursor-adapter.mjs');
           result = modelAdapter(adapter, request.event);
         } else {

@@ -62,7 +62,8 @@ impl Process {
         app: &Path,
         bundled_node: &Path,
         sources: &Sources,
-    ) -> Result<(Self, super::Plan)> {
+        preview: bool,
+    ) -> Result<(Self, Value)> {
         let root = app.to_owned();
         let installation =
             tokio::task::spawn_blocking(move || super::installation::describe(&root))
@@ -156,13 +157,24 @@ impl Process {
             stop,
             exited,
         };
-        let plan = process
-            .exchange(json!({"init":sources,"installation":installation}))
-            .await
-            .and_then(|value| serde_json::from_value::<super::Plan>(value).map_err(Into::into))
-            .and_then(|plan| plan.authorized(sources));
-        match plan {
-            Ok(plan) => Ok((process, plan)),
+        let start = async {
+            let checked = process
+                .exchange(json!({
+                    "init":sources, "installation":installation,
+                    "event":{"type":"check", "version":2, "dryRun":true}
+                }))
+                .await?;
+            super::ack(&checked)?;
+            let mut event = json!({"type":"start","version":2});
+            if preview {
+                event["dryRun"] = json!(true);
+            }
+            super::ack(&process.event(event).await?)?;
+            Ok(checked.get("report").cloned().unwrap_or(Value::Null))
+        }
+        .await;
+        match start {
+            Ok(report) => Ok((process, report)),
             Err(e) => {
                 process.close().await;
                 Err(e)

@@ -8,15 +8,14 @@
 
 | 事件 | 输入与返回 |
 | --- | --- |
-| `plan` | 根据 `protocols`、`installation` 和 `byok-package.json` 的 `declaration` 返回 `{version:2,binding:"native",hostResources:[...]}`。 |
 | `check` | 根据安装清单返回 `{ok:true,report:{...}}` 或抛出具体错误。 |
 | `start`、`stop` | 就绪或停止后返回 `{ok:true}`。预检带 `dryRun:true`。 |
-| `exchange` | 读取 `message` 和公开的 `models`，返回 `{result}`。绑定模型时附加 `select:id`，受管理桥接用 `{method:"select",id}` 选择指定模型。 |
+| `exchange` | 读取 `message` 和仅含目标模型的 `models`。对 `{method:"select",id}` 返回 `{select:id}`，无法选中时抛出错误。 |
 | `providerCatalog` | 将 `models` 编成 Runtime 的发现响应，默认调用同名导出。 |
 
-资源不能超出声明。`["managedInstallation"]` 启用原生驱动、代理和证书流程。`[]` 仅提供模型网关，适用于主动连接的客户端，使用前先关闭 Cursor 版本管理。启用时的计划须与预检一致。安装清单的 `product` 包含版本和 commit，`extensions` 按 ID 提供版本与贡献点名称。
+`check` 和 `start` 接收目标安装的 `installation`。清单中的 `product` 包含版本和 commit，`extensions` 按 ID 提供版本与贡献点名称。
 
-客户端从 `native-agent/connection.json` 读取本次连接地址和凭据，向 `baseUrl + "/exchange"` 发送带 Bearer 授权的 JSON POST。绑定后在同一回环源使用宿主返回的 `model.basePath`。限定单个模型时向 `baseUrl + "/models/" + encodeURIComponent(id) + "/exchange"` 发送消息。不要把凭据交给适配模块。
+原生桥接从 `native-agent/connection.json` 读取连接地址与凭据，向 `baseUrl + "/models/" + encodeURIComponent(id) + "/exchange"` 发送带 Bearer 授权的 JSON POST。宿主核对模型身份后返回 `{model}`。不要把凭据交给适配模块。
 
 ## 模型接口
 

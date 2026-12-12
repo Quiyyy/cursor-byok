@@ -124,8 +124,9 @@ mod tests {
         assert_eq!(stream.next().await.unwrap().unwrap(), "first");
         let mut switching = std::pin::pin!(traffic.write());
         assert!(poll!(&mut switching).is_pending());
-        let mut exchange =
-            std::pin::pin!(router.clone().oneshot(post_to("/__byok-native__/exchange")));
+        let mut exchange = std::pin::pin!(router
+            .clone()
+            .oneshot(post_to("/__byok-native__/models/byok:example/exchange")));
         assert!(poll!(&mut exchange).is_pending());
         assert_eq!(stream.next().await.unwrap().unwrap(), "last");
         assert!(stream.next().await.is_none());

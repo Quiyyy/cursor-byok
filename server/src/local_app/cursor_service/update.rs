@@ -1,4 +1,4 @@
-use super::{CursorHarness, Error, Result, ServiceHost};
+use super::{CursorHarness, Result, ServiceHost};
 use std::path::Path;
 
 impl ServiceHost {
@@ -7,15 +7,10 @@ impl ServiceHost {
     pub(in crate::local_app) async fn check_update_package(
         &self,
         app: &Path,
-    ) -> Result<Option<serde_json::Value>> {
-        let selected = self.selected()?;
-        let (plan, _, catalog) = self.preflight_package(app, &selected.sources).await?;
-        if !plan.needs_installation() || plan != selected.plan {
-            return Err(Error::Config(
-                "Adapt the package before updating Cursor to a build with a different service plan"
-                    .into(),
-            ));
-        }
+    ) -> Result<serde_json::Value> {
+        let (_, catalog) = self
+            .preflight_package(app, &self.selected()?.sources)
+            .await?;
         Ok(catalog)
     }
 }

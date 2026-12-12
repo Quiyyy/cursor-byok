@@ -77,7 +77,7 @@ impl NativeAgent {
     }
 
     pub(crate) fn model_rpc_alias(&self, path: &str) -> Option<ModelRpc> {
-        self.snapshot()?.native_aliases.as_ref()?.get(path)
+        self.snapshot()?.native_aliases.get(path)
     }
 
     pub(crate) async fn inspect_draft_structure(&self) -> Result<serde_json::Value> {
@@ -289,7 +289,6 @@ async fn registered_model_alias_changes_without_rebuilding_http_router() -> Resu
         &file,
         serde_json::to_vec(&serde_json::json!({
             "sources":builtin_sources(),
-            "plan":{"version":2,"binding":"native","hostResources":["managedInstallation"]},
             "native_aliases":{(alias):"GetDefaultModel", (families):"ModelQuery"}
         }))?,
     )?;

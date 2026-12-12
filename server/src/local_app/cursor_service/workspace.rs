@@ -1,5 +1,5 @@
 //! The editable workspace follows packaged changes only while the user has not changed it.
-use super::{default_sources, Driver, NativeAgent, ServiceHost, Sources, ENTRY, MANIFEST};
+use super::{default_sources, Driver, NativeAgent, ServiceHost, Sources, ENTRY};
 use crate::{Error, Result};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -51,7 +51,7 @@ pub(super) fn default_workspace() -> Sources {
 
 fn managed_workspace_file(name: &str) -> bool {
     module_name(name)
-        || matches!(name, "AGENTS.md" | "byok.cjs")
+        || matches!(name, "AGENTS.md" | "byok.cjs" | "byok-package.json")
         || name
             .strip_prefix("driver/")
             .is_some_and(Driver::source_name)
@@ -100,10 +100,9 @@ fn default_stamps(files: &Sources) -> Sources {
 }
 
 fn module_name(s: &str) -> bool {
-    s == MANIFEST
-        || s.ends_with(".mjs")
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+    s.ends_with(".mjs")
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
 }
 pub(in crate::local_app) fn read_sources(directory: &Path, entry: &str) -> Result<Sources> {
     let mut sources = Sources::new();
@@ -228,32 +227,23 @@ impl ServiceHost {
             }
         }
         let selected = self.selected()?;
-        let driver = if selected.plan.needs_installation() {
-            Some(match selected.driver {
-                Some(id) => match Driver::cached(native.driver_data(), &id.sha256) {
-                    Ok(saved) => saved,
-                    Err(error) if restoring_default => {
-                        tracing::warn!(%error, "preserving source while resetting an unavailable local driver");
-                        Driver::bundled()
-                    }
-                    Err(error) => return Err(error),
-                },
-                None => Driver::bundled(),
-            })
-        } else {
-            None
+        let driver = match selected.driver {
+            Some(id) => match Driver::cached(native.driver_data(), &id.sha256) {
+                Ok(saved) => saved,
+                Err(error) if restoring_default => {
+                    tracing::warn!(%error, "preserving source while resetting an unavailable local driver");
+                    Driver::bundled()
+                }
+                Err(error) => return Err(error),
+            },
+            None => Driver::bundled(),
         };
         if existing {
-            if let Some(driver) = driver {
-                driver.export_to(&path)?;
-            }
+            driver.export_to(&path)?;
             return Ok(path);
         }
         fs::create_dir_all(&self.root)?;
-        let mut files = workspace_files(selected.sources);
-        if let Some(driver) = driver {
-            files = with_driver(files, &driver);
-        }
+        let files = with_driver(workspace_files(selected.sources), &driver);
         let baseline = default_stamps(&defaults);
         let staged = self.stage_workspace(&files, &baseline)?;
         if let Err(e) = fs::rename(staged.path(), &path) {
@@ -324,6 +314,15 @@ impl ServiceHost {
         let _lock = self.workspace_edit.lock();
         self.recover_workspace()?;
         self.refresh_default_workspace(&default_workspace())?;
+        // A previous draft can explicitly decline installation access. Leave it
+        // intact until its owner chooses to remove that declaration.
+        if let Some(raw) = read(&self.workspace().join("byok-package.json"))? {
+            if serde_json::from_str::<Value>(&raw)?["hostResources"]
+                != json!(["managedInstallation"])
+            {
+                return Err(Error::Config("This draft does not allow native installation. Review the driver and remove byok-package.json before applying.".into()));
+            }
+        }
         read_sources(&self.workspace(), ENTRY)
     }
 }

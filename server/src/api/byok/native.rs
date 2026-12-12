@@ -23,27 +23,17 @@ pub fn router(
     forwarder: NativeForwarder,
     agent: NativeAgent,
 ) -> Router {
-    Router::new()
+    let routes = Router::new()
         .route(
-            "/__byok-native__/models/{id}/exchange",
-            post(scoped_exchange).layer(DefaultBodyLimit::max(64 * 1024)),
-        )
-        .route(
-            "/__byok-native__/exchange",
+            "/models/{id}/exchange",
             post(exchange).layer(DefaultBodyLimit::max(64 * 1024)),
         )
-        .route("/__byok-native__/models/{id}", get(resolve))
-        .route("/__byok-native__/models/{id}/v1/models", get(metadata))
-        .route(
-            "/__byok-native__/models/{id}/v1/chat/completions",
-            post(chat),
-        )
-        .route("/__byok-native__/models/{id}/v1/responses", post(responses))
-        .route("/__byok-native__/models/{id}/v1/messages", post(messages))
-        .route(
-            "/__byok-native__/models/{id}/v1/images/generations",
-            post(images),
-        )
+        .route("/models/{id}", get(resolve))
+        .route("/models/{id}/v1/models", get(metadata))
+        .route("/models/{id}/v1/chat/completions", post(chat))
+        .route("/models/{id}/v1/responses", post(responses))
+        .route("/models/{id}/v1/messages", post(messages))
+        .route("/models/{id}/v1/images/generations", post(images))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(ApiState {
             store,
@@ -51,95 +41,31 @@ pub fn router(
             provider,
             native: Some(forwarder),
             agent: Some(agent),
-        })
+        });
+    // Unrecognized native requests and their credentials must stay off the Cursor proxy.
+    Router::new().nest_service("/__byok-native__", routes)
 }
 
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PackageModel {
-    id: String,
-    model_id: String,
-    display_name: String,
-    context_window_tokens: u64,
-    reasoning_efforts: Vec<String>,
-    supports_fast: bool,
-    service_tiers: Option<Vec<String>>,
-}
-
-impl From<crate::configured_models::ConfiguredModel> for PackageModel {
-    fn from(m: crate::configured_models::ConfiguredModel) -> Self {
-        Self {
-            id: format!("byok:{}", m.id),
-            model_id: m.model_id,
-            display_name: m.display_name,
-            context_window_tokens: m.context,
-            reasoning_efforts: m.reasoning_efforts,
-            supports_fast: m.supports_fast,
-            service_tiers: m.service_tiers,
-        }
+pub(crate) fn validate_selection(reply: Value, id: &str) -> Result<()> {
+    if reply != json!({"select":id}) {
+        return Err(Error::Protocol(
+            "Native model selection must return the requested model id".into(),
+        ));
     }
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ExchangeReply {
-    #[serde(default)]
-    result: Value,
-    pub(crate) select: Option<String>,
-}
-
-impl ExchangeReply {
-    fn bind(self, catalog: &[PackageModel]) -> Result<Value> {
-        let mut body = json!({"result":self.result});
-        if let Some(id) = self.select {
-            let model = catalog
-                .iter()
-                .find(|model| model.id == id)
-                .ok_or_else(|| Error::Protocol("Selection is not a configured model".into()))?;
-            let mut endpoint = url::Url::parse("http://localhost/__byok-native__/models")
-                .expect("constant model URL");
-            endpoint
-                .path_segments_mut()
-                .expect("hierarchical URL")
-                .push(&model.id)
-                .push("v1");
-            body["model"] = serde_json::to_value(model)?;
-            body["model"]["basePath"] = json!(endpoint.path());
-        }
-        Ok(body)
-    }
+    Ok(())
 }
 
 async fn exchange(
-    State(state): State<ApiState>,
-    axum::Extension(harness): axum::Extension<crate::local_app::CursorHarness>,
-    headers: HeaderMap,
-    Json(message): Json<Value>,
-) -> Response {
-    exchange_response(state, harness, headers, None, message).await
-}
-
-async fn scoped_exchange(
     State(state): State<ApiState>,
     Path(id): Path<String>,
     axum::Extension(harness): axum::Extension<crate::local_app::CursorHarness>,
     headers: HeaderMap,
     Json(message): Json<Value>,
 ) -> Response {
-    exchange_response(state, harness, headers, Some(id), message).await
-}
-
-async fn exchange_response(
-    state: ApiState,
-    harness: crate::local_app::CursorHarness,
-    headers: HeaderMap,
-    scope: Option<String>,
-    message: Value,
-) -> Response {
     if let Err(e) = authorized(&state, &headers).await {
         return *e;
     }
-    match exchange_model_message(&state, &harness, scope.as_deref(), message).await {
+    match exchange_model_message(&state, &harness, &id, message).await {
         Ok(body) => Json(body).into_response(),
         Err(e) => api_error(StatusCode::BAD_REQUEST, e),
     }
@@ -148,36 +74,32 @@ async fn exchange_response(
 async fn exchange_model_message(
     state: &ApiState,
     harness: &crate::local_app::CursorHarness,
-    scope: Option<&str>,
+    id: &str,
     message: Value,
 ) -> Result<Value> {
-    let catalog: Vec<PackageModel> = if let Some(id) = scope {
-        let internal = id
-            .strip_prefix("byok:")
-            .ok_or_else(|| Error::Protocol("Expected a BYOK model identifier".into()))?;
-        vec![
-            crate::configured_models::resolve(&state.store, &state.plugins, internal)
-                .await?
-                .into(),
-        ]
-    } else {
-        crate::configured_models::list(&state.store, Some(&state.plugins))
-            .await?
-            .into_iter()
-            .map(Into::into)
-            .collect()
-    };
-    let reply = harness
-        .model_exchange(message, serde_json::to_value(&catalog)?)
-        .await?;
-    serde_json::from_value::<ExchangeReply>(reply)?.bind(&catalog)
+    let configured = configured_model(state, id).await?;
+    let model = json!({
+        "id":id, "modelId":configured.model_id, "displayName":configured.display_name,
+        "contextWindowTokens":configured.context, "reasoningEfforts":configured.reasoning_efforts,
+        "supportsFast":configured.supports_fast, "serviceTiers":configured.service_tiers,
+    });
+    let reply = harness.model_exchange(message, json!([model])).await?;
+    validate_selection(reply, id)?;
+    Ok(json!({"model":model}))
 }
 
-async fn lookup(state: &ApiState, id: &str) -> Result<(ListedModel, Value)> {
+async fn configured_model(
+    state: &ApiState,
+    id: &str,
+) -> Result<crate::configured_models::ConfiguredModel> {
     let internal = id
         .strip_prefix("byok:")
         .ok_or_else(|| Error::Protocol("expected a BYOK model identifier".into()))?;
-    let model = crate::configured_models::resolve(&state.store, &state.plugins, internal).await?;
+    crate::configured_models::resolve(&state.store, &state.plugins, internal).await
+}
+
+async fn lookup(state: &ApiState, id: &str) -> Result<(ListedModel, Value)> {
+    let model = configured_model(state, id).await?;
     let apis = match model.protocol {
         crate::model::ProviderType::Anthropic => vec!["anthropic_messages"],
         crate::model::ProviderType::OpenAiResponses => vec!["openai_responses"],
@@ -215,7 +137,7 @@ async fn lookup(state: &ApiState, id: &str) -> Result<(ListedModel, Value)> {
     Ok((
         ListedModel {
             public_id: model_id,
-            internal_id: internal.into(),
+            internal_id: model.id,
             display_name: name,
         },
         metadata,
@@ -455,34 +377,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn package_can_choose_only_an_advertised_model_and_host_builds_the_endpoint() {
-        let catalog = [PackageModel {
-            id: "byok:plugin:a/b?c".into(),
-            model_id: "chosen".into(),
-            display_name: "Choice".into(),
-            context_window_tokens: 80_000,
-            reasoning_efforts: vec![],
-            supports_fast: false,
-            service_tiers: None,
-        }];
-        let selected: ExchangeReply =
-            serde_json::from_value(json!({"select":catalog[0].id,"result":{"ticket":"s"}}))
-                .unwrap();
-        let bound = selected.bind(&catalog).unwrap();
-        assert_eq!(
-            bound["model"]["basePath"],
-            "/__byok-native__/models/byok:plugin:a%2Fb%3Fc/v1"
-        );
-        assert_eq!(bound["model"]["modelId"], "chosen");
-        assert_eq!(bound["result"]["ticket"], "s");
-        let unknown: ExchangeReply =
-            serde_json::from_value(json!({"select":"byok:absent"})).unwrap();
-        assert!(unknown.bind(&catalog).is_err());
-        assert!(serde_json::from_value::<ExchangeReply>(
-            json!({"basePath":"https://example.invalid/"})
+    fn exchange_must_confirm_the_scoped_model() {
+        let id = "byok:plugin:a/b?c";
+        validate_selection(json!({"select":id}), id).unwrap();
+        assert!(validate_selection(json!({"select":"byok:another"}), id).is_err());
+        assert!(validate_selection(
+            json!({"select":id, "basePath":"https://example.invalid/"}),
+            id
         )
         .is_err());
     }
+
     #[test]
     fn fast_selection_requires_support_and_preserves_explicit_tiers() {
         let mut headers = HeaderMap::new();

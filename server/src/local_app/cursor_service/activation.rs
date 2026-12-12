@@ -1,6 +1,6 @@
 //! The desktop, not the requesting Agent, owns a live adapter handoff.
 //! Leave the old process and saved selection intact until the new one is ready.
-use super::{builtin, CursorHarness, Driver, Error, Running, Selection, ServiceHost};
+use super::{CursorHarness, Driver, Error, Running, Selection, ServiceHost};
 use serde::Serialize;
 use std::sync::Arc;
 
@@ -61,7 +61,7 @@ impl ServiceHost {
 }
 
 impl CursorHarness {
-    pub(super) fn queue_activation(&self, choice: Selection, driver: Option<Arc<Driver>>) {
+    pub(super) fn queue_activation(&self, choice: Selection, driver: Arc<Driver>) {
         let host = self.service();
         let previous = host.active.read().clone();
         let cancel = previous
@@ -109,7 +109,7 @@ impl CursorHarness {
             }
             host.progress(State::Switching);
             let result = harness
-                .switch_adapter(previous.as_deref(), choice, driver.as_deref())
+                .switch_adapter(previous.as_deref(), choice, &driver)
                 .await;
             host.progress(result);
             drop(traffic);
@@ -120,7 +120,7 @@ impl CursorHarness {
         &self,
         previous: Option<&Running>,
         choice: Selection,
-        driver: Option<&Driver>,
+        driver: &Driver,
     ) -> State {
         let host = self.service();
         let native = &self.inner.native;
@@ -129,14 +129,8 @@ impl CursorHarness {
                 message: "Desktop management server is not ready".into(),
             };
         };
-        let desired = if choice.is_default() {
-            builtin()
-        } else {
-            choice
-        };
-        let candidate =
-            native.for_activation(desired.has_native_adapter().then(|| desired.clone()));
-        let next = match host.launch(&candidate, desired).await {
+        let candidate = native.for_activation((!choice.is_default()).then(|| choice.clone()));
+        let next = match host.launch(&candidate, choice).await {
             Ok(session) => session,
             Err(error) if previous.is_none() => {
                 return State::Failed {
@@ -151,18 +145,14 @@ impl CursorHarness {
         };
         let mut touched = false;
         let ready = async {
-            if let Some(driver) = driver {
-                next.process.check_managed_binding().await?;
-                // The install must be recoverable even if BYOK exits during the switch.
-                driver.retain(native.driver_data())?;
-                touched = true;
-                candidate.enable(address).await?;
-                candidate.verify_catalog().await?;
-                if previous.is_none() {
-                    self.enable_transport(address).await?;
-                }
-            } else if previous.is_none() {
-                candidate.write_connection(true, Some(address))?;
+            next.process.check_managed_binding().await?;
+            // The install must be recoverable even if BYOK exits during the switch.
+            driver.retain(native.driver_data())?;
+            touched = true;
+            candidate.enable(address).await?;
+            candidate.verify_catalog().await?;
+            if previous.is_none() {
+                self.enable_transport(address).await?;
             }
             if next.process.exited.is_cancelled() {
                 return Err(Error::Config(
@@ -178,11 +168,9 @@ impl CursorHarness {
                 if let Err(cleanup) = candidate.disable().await {
                     tracing::error!(%cleanup,"Failed to restore a newly repaired adapter");
                 }
-                if driver.is_some() {
-                    self.inner.proxy.lock().await.stop().await;
-                    if let Err(cleanup) = super::super::settings::clear_stale_managed_settings() {
-                        tracing::warn!(%cleanup, "Failed to clean up repair settings");
-                    }
+                self.inner.proxy.lock().await.stop().await;
+                if let Err(cleanup) = super::super::settings::clear_stale_managed_settings() {
+                    tracing::warn!(%cleanup, "Failed to clean up repair settings");
                 }
                 return State::Failed {
                     message: error.to_string(),

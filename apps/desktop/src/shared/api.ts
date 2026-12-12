@@ -80,7 +80,7 @@ export interface ModelConnectivityResult {
   output: string;
 }
 
-export type CaState = "missing" | "untrusted" | "ready" | "invalid" | "not_required";
+export type CaState = "missing" | "untrusted" | "ready" | "invalid";
 export type IntegrationState = "disabled" | "enabled" | "degraded";
 export interface CursorCapabilities {
   defaultModel: boolean;
@@ -108,10 +108,9 @@ export interface CursorServiceStatus {
     state: "waiting" | "switching" | "active" | "saved" | "rolledBack" | "failed";
     message?: string | null;
   } | null;
-  managedDriver?: { version: string; sha256: string } | null;
+  managedDriver?: { version: string; sha256: string };
   workspace: string;
   hasWorkspace: boolean;
-  binding: "native";
   pendingActivation: boolean;
   pid: number | null;
   recoveryPending: boolean;
@@ -123,7 +122,7 @@ export interface CursorServiceSync {
 }
 
 export type CursorUpdatePhase = "idle" | "up_to_date" | "checking" | "downloading" | "verifying" | "extracting" | "validating" | "ready" | "closing" | "installing" | "patching" | "starting" | "complete" | "failed";
-export type CursorUpdateUnsupportedKind = "platform" | "not_found" | "edition" | "architecture" | "invalid" | "package";
+export type CursorUpdateUnsupportedKind = "platform" | "not_found" | "edition" | "architecture" | "invalid";
 export interface CursorUpdateCandidate {
   id: string;
   version: string;

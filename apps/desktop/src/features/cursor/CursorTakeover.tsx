@@ -31,10 +31,6 @@ function activeCapabilityNotices(status: CursorHarnessStatus | null) {
   return status?.integration === "enabled" ? capabilityNotices(status.capabilities) : [];
 }
 
-function transportReady(status: CursorHarnessStatus | null) {
-  return status?.ca === "not_required" || status?.ca === "ready";
-}
-
 /** Cursor integration is global and remains available independently of the active page. */
 export function CursorTakeover() {
   const { cursorHarness: status, operation, busy: refreshing, error } = useCursorStore();
@@ -46,19 +42,18 @@ export function CursorTakeover() {
   const busy = operation !== null || refreshing;
   // A partially active proxy must still be switchable off.
   const checked = Boolean(status && (status.integration !== "disabled" || status.settings_applied));
-  const degraded = Boolean(status?.compatibility_error) || checked && (status?.integration !== "enabled" || !transportReady(status));
+  const degraded = Boolean(status?.compatibility_error) || checked && (status?.integration !== "enabled" || status.ca !== "ready");
   const notices = activeCapabilityNotices(status);
   const limited = !degraded && notices.length > 0;
   const manualModelSelection = status?.integration === "enabled" && status.capabilities?.defaultModel === false;
-  const gatewayOnly = status?.ca === "not_required";
-  const enabledHint = gatewayOnly ? t("本地模型网关已就绪。") : t("接管已就绪。如果当前窗口看不到 BYOK 模型，请保存工作后重启 Cursor。");
+  const enabledHint = t("接管已就绪。如果当前窗口看不到 BYOK 模型，请保存工作后重启 Cursor。");
   const enabledDescription = notices.length ? `${enabledHint} ${notices.join(" ")}` : enabledHint;
   const progress = operation === "enable" ? t("正在开启接管…")
     : operation === "disable" ? t("正在关闭接管…")
     : operation === "ca" ? t("正在准备证书…")
     : refreshing || (!status && !error) ? t("正在检查接入") : null;
   const description = progress ?? (degraded ? t("Cursor 接入需检查") : checked ? enabledDescription
-    : !transportReady(status) ? t("准备 Cursor 接入") : t("Cursor 未接管"));
+    : status?.ca !== "ready" ? t("准备 Cursor 接入") : t("Cursor 未接管"));
   const inspectLabel = degraded ? t("查看接入诊断") : t("查看接入说明");
 
   useEffect(() => {
@@ -83,7 +78,7 @@ export function CursorTakeover() {
     const current = cursorStore.getSnapshot();
     if (current.operation || current.busy || !current.cursorHarness) return;
     if (enabled && current.cursorHarness.compatibility_error) { setSetupOpen(true); return; }
-    if (enabled && !transportReady(current.cursorHarness)) {
+    if (enabled && current.cursorHarness.ca !== "ready") {
       setSetupOpen(true);
       return;
     }
@@ -113,7 +108,7 @@ export function CursorTakeover() {
   const reapplyTakeover = async () => {
     if (!(await applyTakeover(true))) return;
     const next = cursorStore.getSnapshot().cursorHarness;
-    if (next && transportReady(next) && next.integration === "enabled" && !activeCapabilityNotices(next).length) setSetupOpen(false);
+    if (next?.ca === "ready" && next.integration === "enabled" && !activeCapabilityNotices(next).length) setSetupOpen(false);
   };
   const openCaTerminal = () => {
     if (caCommand) void api.openCursorCaInstallTerminal(caCommand).catch((cause) => message(errorText(cause)));
@@ -157,21 +152,21 @@ export function CursorTakeover() {
     >
       <div className={styles.setup}>
         {notices.length ? notices.map(notice => <p key={notice} className={styles.setupHint}>{notice}</p>)
-          : <p className={styles.setupHint}>{gatewayOnly ? t("接管包通过本地模型网关与客户端通信。") : t("模型配置和测试可独立完成。仅在接管 Cursor 时需要安装并信任本地证书。")}</p>}
+          : <p className={styles.setupHint}>{t("模型配置和测试可独立完成。仅在接管 Cursor 时需要安装并信任本地证书。")}</p>}
         {status && <div className={styles.statusList}>
-          {!gatewayOnly && <div className={styles.statusItem}>
+          <div className={styles.statusItem}>
             <span>{t("本地证书")}</span>
             <strong data-warn={status.ca !== "ready" || undefined}>{caStatusLabel(status.ca)}</strong>
-          </div>}
+          </div>
           <div className={styles.statusItem}>
             <span>{t("Cursor 配置")}</span>
             <strong data-warn={degraded || undefined}>{integrationStatusLabel(status.integration, status.settings_applied)}</strong>
           </div>
         </div>}
         <div className={styles.setupActions}>
-          {status?.compatibility_error ? <span>{t("请在「设置 → 集成 → Cursor 版本管理」中检查更新设置。")}</span> : transportReady(status) && degraded ? (
+          {status?.compatibility_error ? <span>{t("请在「设置 → 集成 → Cursor 版本管理」中检查更新设置。")}</span> : status?.ca === "ready" && degraded ? (
             <Button variant="primary" disabled={busy} onClick={() => void reapplyTakeover()}>{t("重新应用接管")}</Button>
-          ) : !transportReady(status) && (
+          ) : status?.ca !== "ready" && (
             <Button variant="primary" disabled={busy || !status} onClick={() => void (waitingForCaRefresh ? refreshCa() : initializeCa())}>
               {waitingForCaRefresh ? t("我已初始化，刷新") : status?.ca === "untrusted" ? t("打开终端安装 CA") : t("初始化 CA")}
             </Button>

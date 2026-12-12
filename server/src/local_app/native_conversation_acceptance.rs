@@ -69,7 +69,7 @@ async fn native_conversation() -> Result<()> {
             .env("ELECTRON_RUN_AS_NODE", "1")
             .kill_on_drop(true)
             .creation_flags(0x08000000);
-        let output = tokio::time::timeout(Duration::from_secs(95), child.output())
+        let output = tokio::time::timeout(Duration::from_secs(145), child.output())
             .await
             .map_err(|_| Error::Config("native conversation timeout".into()))??;
         if !output.status.success() {
@@ -103,7 +103,7 @@ async fn native_conversation() -> Result<()> {
     assert_eq!(conn["enabled"], false);
     result?;
     println!(
-        "Cursor {}: activated edited driver, rolled back failed catalog, two turns with history, {} files restored",
+        "Cursor {}: drained a stream during driver activation, rolled back failed catalog, two turns with history, {} files restored",
         checked.version,
         checked.files.len()
     );

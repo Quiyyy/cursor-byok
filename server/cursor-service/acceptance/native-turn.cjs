@@ -34,7 +34,7 @@ function fields(input) {
   return result;
 }
 
-async function activateDraft(origin, assets, port) {
+async function activateDraft(origin, assets, port, resume) {
   const api = async (route, body, method='POST') => {
     const response = await fetch(origin + '/__byok-api__/api' + route, {
       method, headers:{'content-type':'application/json'}, body:JSON.stringify(body)
@@ -44,7 +44,7 @@ async function activateDraft(origin, assets, port) {
   };
   const base = 'http://127.0.0.1:' + port;
   await api('/settings/proxy', {mode:'custom',address:base,auth_enabled:false,username:''}, 'PUT');
-  await api('/models', {models:['gpt-5.4-mini','gpt-5.4'].map((id,i)=>({
+  const models = await api('/models', {models:['gpt-5.4-mini','gpt-5.4'].map((id,i)=>({
     type:'openai',model_id:id,display_name:i?'Acceptance choice':'Acceptance alternate',
     openai_endpoint:'/v1/chat/completions', base_url:base+'/v1', api_key:'fixture', tooltip_data:'fixture'
   }))});
@@ -58,42 +58,86 @@ async function activateDraft(origin, assets, port) {
       return [8,models.length];
     }
   `);
-  fs.appendFileSync(path.join(cwd,'driver/route.cjs'), '\nmodule.exports.testRevision = 2;\n');
-  const activate = success => {
-    const {status,stdout,stderr} = require('node:child_process').spawnSync(
-      process.execPath, ['byok.cjs','activate'], {cwd,windowsHide:true,encoding:'utf8',timeout:45000});
-    assert.equal(status,success ? 0 : 1,stderr || stdout);
-    return JSON.parse(stdout);
-  };
-  const active = activate(true);
+  const route = path.join(cwd,'driver/route.cjs');
+  fs.appendFileSync(route, '\nmodule.exports.testRevision = 2;\n');
+  const activate = () => new Promise(resolve => {
+    require('node:child_process').execFile(process.execPath, ['byok.cjs','activate'],
+      {cwd,windowsHide:true,timeout:60000}, (error,stdout,stderr) => resolve({code:error?.code ?? 0,stdout,stderr}));
+  });
+
+  // Pause a real native gateway request after the first SSE chunk. Run the CLI
+  // while it is in flight and edit the driver again after validation finishes.
+  const status = () => api('/harness/cursor/service',undefined,'GET');
+  const initial = await status();
+  const {baseUrl,apiKey} = JSON.parse(fs.readFileSync(path.join(assets,'connection.json')));
+  const model = models.find(m=>m.model_id==='gpt-5.4');
+  const url = baseUrl + '/models/' + encodeURIComponent('byok:'+model.model_hash) + '/v1/chat/completions';
+  const response = await fetch(url,{
+    method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+apiKey},
+    body:JSON.stringify({model:model.model_id,stream:true,messages:[{role:'user',content:'hello'}]}),
+    signal:AbortSignal.timeout(45000),
+  });
+  assert.equal(response.status,200);
+  let pending, body='';
+  for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+    body += chunk;
+    if (pending || !body.includes('before-switch')) continue;
+    pending = activate();
+    const deadline = Date.now()+30000;
+    let during;
+    while ((during=await status()).activation?.state!=='waiting') {
+      assert.ok(Date.now()<deadline && !during.activation, JSON.stringify(during.activation));
+      await require('node:timers/promises').setTimeout(100);
+    }
+    assert.equal(during.pid,initial.pid);
+    fs.appendFileSync(route,'\nmodule.exports.testRevision = 3;\n');
+    const repeat = await activate();
+    assert.equal(repeat.code,1,repeat.stderr);
+    assert.equal((await status()).activation.id,during.activation.id);
+    resume();
+  }
+  assert.match(body,/before-switch[\s\S]*after-switch[\s\S]*\[DONE\]/);
+  const result = await pending;
+  assert.equal(result.code,0,result.stderr);
+  const active = JSON.parse(result.stdout);
   assert.equal(active.activation.state,'active');
+  assert.notEqual(active.pid,initial.pid);
 
   // Fail only after the new installation is in place. The following conversation
   // must still use the previously selected driver, including its edited route.
   const entry = path.join(cwd,'driver/install.mjs');
   const broken = "if (process.argv[4] === 'catalog-replies') throw Error('failed catalog');\n" + fs.readFileSync(entry,'utf8');
   fs.writeFileSync(entry,broken);
-  const rollback = activate(false);
+  const failed = await activate();
+  assert.equal(failed.code,1,failed.stderr);
+  const rollback = JSON.parse(failed.stdout);
   assert.equal(rollback.activation.state,'rolledBack');
   assert.match(rollback.activation.message,/failed catalog/);
   assert.equal(rollback.pid,active.pid);
   assert.equal(fs.readFileSync(entry,'utf8'),broken);
 }
 
-function loopback(calls) {
+function loopback(calls,resume) {
   const server = require('node:http').createServer(async (req,res)=>{
     if(req.url!=='/v1/chat/completions' || req.headers.authorization!=='Bearer fixture') {
       res.writeHead(400).end(); return;
     }
     const {model,messages} = await require('node:stream/consumers').json(req);
     assert.equal(model,'gpt-5.4');
-    const answer = crypto.randomUUID();
+    const holding = calls.length===0;
+    const answer = holding ? 'before-switch' : crypto.randomUUID();
     calls.push({messages,answer});
     res.writeHead(200,{'content-type':'text/event-stream'});
-    for (const [delta,finish_reason] of [[{role:'assistant',content:answer},null],[{},'stop']]) {
+    function send(delta,finish_reason=null) {
       const chunk={id:'test',object:'chat.completion.chunk',model,created:1,choices:[{index:0,delta,finish_reason}]};
       res.write('data: '+JSON.stringify(chunk)+'\n\n');
     }
+    send({role:'assistant',content:answer});
+    if (holding) {
+      await resume;
+      send({content:'after-switch'});
+    }
+    send({},'stop');
     res.end('data: [DONE]\n\n');
   });
   server.on('connect',(_request,socket)=>socket.end('HTTP/1.1 502 Local fixture only\r\nConnection: close\r\n\r\n'));
@@ -145,7 +189,8 @@ async function openManagedModel(extension,origin,assets) {
 async function main(){
   const [root,address]=process.argv.slice(2),origin='http://'+address;
   assert.equal(new URL(origin).hostname,'127.0.0.1');
-  const calls=[], server=loopback(calls);
+  const stream = Promise.withResolvers();
+  const calls=[], server=loopback(calls,stream.promise);
   server.listen(0,'127.0.0.1');
   await require('node:events').once(server,'listening');
   const app=path.join(root,'editor/resources/app'), assets=path.join(root,'data/native-agent');
@@ -163,7 +208,8 @@ async function main(){
     return originalFetch(resource,...args);
   };
   try{
-    await activateDraft(origin,assets,server.address().port);
+    await activateDraft(origin,assets,server.address().port,stream.resolve);
+    assert.equal(calls.length,1,'stream must be delivered exactly once');
     const extension=require(path.join(app,'extensions/cursor-local-agent-runtime/dist/main.js'));
     await extension.activate({subscriptions:[]});
     assert.equal(typeof provider?.runLocalAgent,'function');
@@ -202,13 +248,14 @@ async function main(){
       assert.ok(state.length>0 && deltas.length>0,'Missing native checkpoint or reply');
       prompts.push(prompt); answers.push(deltas.join(''));
     }
-    assert.equal(calls.length,2);
-    assert.deepEqual(answers,calls.map(c=>c.answer));
-    const history=JSON.stringify(calls[1].messages);
+    assert.equal(calls.length,3);
+    assert.deepEqual(answers,calls.slice(1).map(c=>c.answer));
+    const history=JSON.stringify(calls[2].messages);
     assert.ok(history.includes(prompts[0]) && history.includes(answers[0]));
   } finally {
     Module._load=originalLoad;
     global.fetch=originalFetch;
+    stream.resolve();
     server.closeAllConnections();
     server.close();
   }

@@ -44,7 +44,6 @@ pub(crate) fn local_cursor_authorization() -> String {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CaState {
-    NotRequired,
     Missing,
     Untrusted,
     Ready,
@@ -144,30 +143,15 @@ impl CursorHarness {
 
     pub async fn status(&self) -> Result<CursorHarnessStatus> {
         let _lifecycle = self.inner.lifecycle.lock().await;
-        self.status_for_package().await
-    }
-
-    async fn status_for_package(&self) -> Result<CursorHarnessStatus> {
-        let ca = if self.service().needs_installation()? {
-            self.inner.ca.state()?
-        } else {
-            CaState::NotRequired
-        };
-        self.status_with_ca(ca).await
+        self.status_with_ca(self.inner.ca.state()?).await
     }
 
     async fn status_with_ca(&self, ca: CaState) -> Result<CursorHarnessStatus> {
         let configured_models = self.inner.store.model_count().await?;
         let enabled_models = configured_models;
         let desired = self.inner.store.cursor_takeover_enabled().await?;
-        let requires_managed_installation = !matches!(ca, CaState::NotRequired);
-        let capabilities = if requires_managed_installation {
-            self.inner.native.current_capabilities().await
-        } else {
-            None
-        };
-        let native_ready =
-            self.service().running() && (!requires_managed_installation || capabilities.is_some());
+        let capabilities = self.inner.native.current_capabilities().await;
+        let native_ready = self.service().running() && capabilities.is_some();
         let compatibility_error = if self.inner.store.cursor_update_settings().await?.enabled {
             update::ensure_managed_installation(self.inner.native.app_path())
                 .err()
@@ -190,9 +174,6 @@ impl CursorHarness {
             matches!(ca, CaState::Ready),
         ) {
             (false, false, false, false, _) => IntegrationState::Disabled,
-            (true, false, false, true, _) if !requires_managed_installation => {
-                IntegrationState::Enabled
-            }
             (true, true, true, true, true) if compatibility_error.is_none() => {
                 IntegrationState::Enabled
             }
@@ -238,12 +219,12 @@ impl CursorHarness {
             // Repeating an enable must not tear down a running session while a
             // validated replacement is waiting for the next start.
             if self.service().switch_in_progress() {
-                return self.status_for_package().await;
+                return self.status_with_ca(self.inner.ca.state()?).await;
             }
             if self.service().saved_change_waiting()?
                 && self.inner.store.cursor_takeover_enabled().await?
             {
-                let status = self.status_for_package().await?;
+                let status = self.status_with_ca(self.inner.ca.state()?).await?;
                 if matches!(status.integration, IntegrationState::Enabled) {
                     return Ok(status);
                 }
@@ -263,7 +244,7 @@ impl CursorHarness {
             self.inner.store.set_cursor_takeover_enabled(false).await?;
             self.disable_inner().await?;
         }
-        self.status_for_package().await
+        self.status_with_ca(self.inner.ca.state()?).await
     }
 
     pub async fn set_tab_settings(&self, settings: TabSettings) -> Result<TabSettings> {
@@ -282,15 +263,6 @@ impl CursorHarness {
             self.inner.native.reload_adapter()?;
         }
         let managed = self.inner.store.cursor_update_settings().await?.enabled;
-        if !self.service().needs_installation()? {
-            if managed {
-                return Err(Error::Config(
-                    "The package does not request managed Cursor installation".into(),
-                ));
-            }
-            self.start_package().await?;
-            return self.inner.native.write_connection(true, Some(backend_addr));
-        }
         self.ensure_native_prerequisites(managed)?;
         self.start_native_runtime(backend_addr, managed).await?;
         self.enable_transport(backend_addr).await
@@ -371,16 +343,9 @@ impl CursorHarness {
         if self.service().running() {
             return Ok(());
         }
-        let managed_installation = self.service().needs_installation()?;
-        if !managed_installation && self.inner.native.has_restore_record()? {
-            self.inner.native.disable().await?;
-            settings::clear_stale_managed_settings()?;
-        }
-        if managed_installation {
-            settings::clear_stale_managed_settings()?;
-        }
+        settings::clear_stale_managed_settings()?;
         if self.inner.store.cursor_takeover_enabled().await?
-            && (!managed_installation || matches!(self.inner.ca.state()?, CaState::Ready))
+            && matches!(self.inner.ca.state()?, CaState::Ready)
         {
             if let Err(error) = self.enable().await {
                 if let Err(cleanup) = self.disable_inner().await {
@@ -400,18 +365,13 @@ impl CursorHarness {
     }
 
     async fn disable_inner(&self) -> Result<()> {
-        let managed_installation = self.service().needs_installation().unwrap_or(true);
         let stopped = self.service().stop().await;
-        if !managed_installation && !self.inner.native.has_restore_record()? {
-            self.inner.native.deactivate().await?;
-            return stopped;
-        }
         let native = if self.inner.update.pending() {
             self.inner.native.deactivate().await
         } else {
             self.inner.native.disable().await
         };
-        let settings = settings::clear_proxy_settings();
+        let settings = settings::clear_stale_managed_settings();
         self.inner.proxy.lock().await.stop().await;
         native?;
         settings?;

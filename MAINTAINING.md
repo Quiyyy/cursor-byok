@@ -70,9 +70,11 @@ CI 包含前端类型与生产构建检查、Linux Rust 检查和测试、Window
 
 管理端点为 `/__byok-api__/api/harness/cursor/service`。GET 查询状态，POST 接收 JSON 字符串。`"activate"` 对应上述应用流程，`"check"` 只预检，`"apply"` 仅预检和保存。`"sync"` 将默认更新合入草稿并返回 `updated` 与 `conflicts`，`"builtin"` 选用默认适配并保留工作副本。
 
+若旧预览版保存了仅网关的适配，升级时会关闭接管并归档已保存版本，工作副本保留。明确拒绝安装的旧草稿不会自动转为原生接管。
+
 | 变动 | 工作副本 | 项目默认源码 |
 | --- | --- | --- |
-| 客户端识别、资源声明、协议协商与模型绑定 | `byok-package.json`、`service.mjs` | [接管服务](server/cursor-service/service.mjs)、[服务协议](server/native-agent/adapter/AGENTS.md#服务协议) |
+| 安装兼容性检查、服务启停与原生选模 | `service.mjs` | [接管服务](server/cursor-service/service.mjs)、[服务协议](server/native-agent/adapter/AGENTS.md#服务协议) |
 | 模型菜单、模型 RPC、更新请求与响应、结构识别 | `cursor-adapter.mjs`、`model-picker.mjs`、`structure.mjs` | [适配接口](server/native-agent/adapter/AGENTS.md) |
 | 安装清单、原生入口、控制、搜索、路由和还原 | `driver/` 中的清单及 JS 模块 | [原生驱动](server/native-agent/README.md) |
 
@@ -80,7 +82,7 @@ CI 包含前端类型与生产构建检查、Linux Rust 检查和测试、Window
 
 ### Agent 自动应用回归
 
-在仓库根目录运行 `cargo build --locked -p cursor-server --bin cursor-server`，将 `CURSOR_BYOK_TEST_SERVER` 设为产出的服务端可执行文件路径，再运行 `node --test server/cursor-service/acceptance/activate.mjs`。测试使用隔离模型网关，覆盖关闭时仅保存、等待流式响应结束、切换成功和失败回滚。无需安装 Cursor。
+在仓库根目录运行 `cargo build --locked -p cursor-server --bin cursor-server`，将 `CURSOR_BYOK_TEST_SERVER` 设为产出的服务端可执行文件路径，再运行 `node --test server/cursor-service/acceptance/activate.mjs`。测试使用临时驱动模拟安装预检，覆盖预检失败、关闭时仅保存和恢复默认时保留草稿。无需安装 Cursor。
 
 ### 原生接管回归
 
@@ -90,11 +92,11 @@ CI 包含前端类型与生产构建检查、Linux Rust 检查和测试、Window
 node server/cursor-service/acceptance/native.mjs D:/fixtures/Cursor/resources/app
 ```
 
-脚本在临时目录复制需要的文件，启动隔离的 Rust 测试宿主，修改工作副本中的驱动与模型 RPC，执行 `node byok.cjs activate`。随后模拟目录生成失败，回滚后使用本机 Cursor Runtime 和回环提供商验证选模、两轮对话及历史保留，最后停用接管并逐项比对原始文件。该测试不涉及 IDE 窗口、系统证书或真实账号。
+脚本在临时目录复制需要的文件，启动隔离的 Rust 测试宿主，修改工作副本中的驱动与模型 RPC，在流式请求期间执行 `node byok.cjs activate`。检查原请求完成后才切换，随后模拟目录生成失败，回滚后使用本机 Cursor Runtime 和回环提供商验证选模、两轮对话及历史保留，最后停用接管并逐项比对原始文件。该测试不涉及 IDE 窗口、系统证书或真实账号。
 
 ### Windows 版本管理
 
-Windows 更新管理使用已保存、下次启用的适配快照查询候选版本，运行中的进程保持原版本。由 `cursor-adapter.mjs` 中的 `updateRequest` 构造官方查询、`readUpdate` 解析响应。宿主验证更新来源、安装包签名和产品信息，在解包副本上检查接管包的计划、兼容性、选模与原生驱动。候选状态绑定实际检查的安装包、构建和适配版本。官方更新接口的安装包标识可能不同于 `product.json` 的 commit，产品构建取自解包文件。
+Windows 更新管理使用已保存、下次启用的适配快照查询候选版本，运行中的进程保持原版本。由 `cursor-adapter.mjs` 中的 `updateRequest` 构造官方查询、`readUpdate` 解析响应。宿主验证更新来源、安装包签名和产品信息，在解包副本上检查接管包兼容性、选模与原生驱动。候选状态绑定实际检查的安装包、构建和适配版本。官方更新接口的安装包标识可能不同于 `product.json` 的 commit，产品构建取自解包文件。
 
 需要判断模型、原生工具、Stop 或 Steer 的实际行为时，使用隔离安装和用户目录运行对应场景，并在[维护状态](./docs/MAINTENANCE_STATUS.md)中记录编辑器构建、实际 Harness 和验收范围。
 

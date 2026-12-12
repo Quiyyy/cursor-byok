@@ -82,7 +82,7 @@ impl ModelRoute {
             .iter()
             .find(|(p, _)| *p == path)
             .map(|(_, rpc)| *rpc)
-            .or_else(|| match adapter.as_ref().and_then(ModelAdapter::aliases) {
+            .or_else(|| match adapter.as_ref().map(ModelAdapter::aliases) {
                 Some(aliases) => aliases.get(path),
                 None => services.native.as_ref()?.model_rpc_alias(path),
             })?;
